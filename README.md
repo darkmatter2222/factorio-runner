@@ -1,0 +1,192 @@
+# Factorio Runner
+
+Tell OpenCode:
+
+```text
+/goal forever goal.md
+```
+
+The agent starts an isolated local Factorio world using your **Steam installation**,
+opens the Steam client, attaches to its own character through a guarded Lua API, and
+works toward a rocket. After launching, the prompt directs it to keep expanding and
+improving the factory. You can watch without steering the character.
+
+**Status: initial implementation, not a proven autonomous rocket player.** Python unit
+and Lua-mock tests cover mechanics and failure handling. A real Steam startup, in-game
+smoke test, restart recovery and a full rocket run must still be validated on a machine
+with Factorio. No design or prompt can guarantee that an LLM will finish the game.
+See [validation](docs/VALIDATION.md) for exact evidence and remaining gates.
+
+## Your normal workflow
+
+Requires Steam Factorio installed, Python 3.11+, OpenCode 2.x and your existing
+[MasterGoal plugin](https://github.com/darkmatter2222/opencode_mastergoal).
+Windows and Linux startup paths are implemented; macOS is not supported yet.
+
+```sh
+git clone https://github.com/darkmatter2222/factorio-runner.git
+cd factorio-runner
+```
+
+Open your existing OpenCode harness **in this repository**, then type:
+
+```text
+/goal forever goal.md
+```
+
+The prompt uses MCP when configured, otherwise it uses the standard-library Python CLI
+through OpenCode's shell tool. **No separate world creation, server command, attach step,
+MCP installation, or goal construction is required for normal use.** The agent performs
+startup. Your harness must permit local command execution. A launcher that changes the
+working directory to HomeAILab must be configured to keep this project's directory.
+
+Steam should be installed and signed in; the game can be closed. The viewer launch is
+requested automatically, but UI/network issues can still prevent it from joining. This
+repo does not automate Steam login dialogs. The world can run while the viewer is closed.
+
+### Optional MCP setup
+
+For discoverable typed tools rather than shell calls, run once:
+
+```sh
+python -m pip install -e ".[mcp]"
+python runner.py setup
+```
+
+`setup` writes a project MCP entry using your actual Python executable and absolute
+checkout path, preserving other JSON settings. For an existing `opencode.jsonc`, merge
+[opencode.example.json](opencode.example.json) manually; setup refuses to remove comments.
+It does not change your model/provider configuration. Restart OpenCode after MCP changes.
+
+If MasterGoal is already globally installed, do not install it a second time. Otherwise:
+
+```sh
+npx --yes --package=github:darkmatter2222/opencode_mastergoal mastergoal install --local
+```
+
+Restart OpenCode after plugin changes. MasterGoal's installation is a prerequisite, not
+something the Factorio agent can add to an already-running `/goal` command.
+
+## What starts automatically
+
+1. Discover the Steam library (including additional `libraryfolders.vdf` locations).
+2. Record the executable and exact game version; generate a local RCON password.
+3. Install the runner mod in `runtime/mods`, separate from your regular mod directory.
+4. Create a seeded, base-game, peaceful world with enemy bases disabled, if no save exists.
+5. Start a private server with UDP 34197 and RCON TCP 27015 bound to `127.0.0.1`.
+6. Bootstrap exactly one AI character with an explicit starter kit; verify world/protocol/version.
+7. Open Steam app 427520 with `--mp-connect 127.0.0.1:34197` and the isolated mod/config paths.
+8. Let OpenCode operate the game through MCP. MasterGoal alone owns continuation.
+
+The Steam installation provides both server and graphical client binaries. The local
+server runs separately so the API remains available if the viewer closes. The game world
+lives in `runtime/server/saves`. The viewer has a separate `runtime/viewer` user directory.
+**Your normal saves and mods are not modified.** The server has no public listing and
+local authentication is intentionally configured for a loopback-only world.
+
+Discovery supports Factorio 2.0/2.1 and pins the detected patch version. The API implementation
+was checked against 2.0.72 documentation, not live-tested across every patch. Startup and
+smoke tests must pass on your installed version. Steam updates cause a version mismatch
+instead of silently migrating saves. Select the matching version in Steam's Betas settings,
+or back up the run and deliberately test a migration. Space Age/quality/elevated rails are
+disabled in the isolated mod list even if installed; the first milestone is a base-game rocket.
+
+If discovery fails, configure the executable once (use Steam > Manage > Browse local files):
+
+```powershell
+python runner.py init --binary "D:\SteamLibrary\steamapps\common\Factorio\bin\x64\factorio.exe"
+```
+
+`init` never overwrites existing configuration. `runner.local.json` and secrets stay ignored.
+Do not change world_id to attach to a different save. No game binaries are redistributed.
+
+## Watch first, then start the agent
+
+The normal prompt handles both, but this optional workflow is also supported:
+
+```sh
+python runner.py start --watch
+```
+
+Then open OpenCode here and enter `/goal forever goal.md`. It attaches to the same world.
+If the viewer is already open, start the goal with an instruction to attach without reopening
+Steam, or use the read/attach tools directly. Steam cannot inject new startup arguments into
+an already-running ordinary single-player client: close that client before `start --watch`.
+You can also join the local server from the multiplayer menu after loading the runner mod.
+The human has a separate character; find the AI's coordinates with `python runner.py observe`.
+A viewer entering the world is not required for the AI to simulate actions.
+
+## Tools and factory memory
+
+- **Observations:** inventory, entities, terrain water, production, recipes, technologies,
+  fluid contents, belt contents, module registry and charted-map schematic.
+- **Actions:** bounded walking/mining, timed crafting, inventory-backed construction,
+  transfers, recipes, research, rotation, launch and checkpoint requests.
+- **Recovery:** world binding, action IDs/receipts, asynchronous job status, no-progress
+  detection, persistent module metadata, world-scoped SQLite intent memory and autosaves.
+- **Planning:** live recipe rate arithmetic, starter placement templates, named module
+  bounds/dependencies/ports. The LLM plans the larger factory and routes its connections.
+
+See [.opencode/skills/factorio/SKILL.md](.opencode/skills/factorio/SKILL.md) for exact calls.
+The registry is a declared module graph, not a fully inferred belt/power graph. Production
+health is verified through observations and measured deltas. Advanced blueprints, automatic
+factory optimization, trains, combat, circuit logic and module replacement are not implemented.
+
+Registered modules are conservatively protected from mining, rotation, recipe changes,
+and new builds within their bounds. Do not register until connections are complete. Expand
+beside them. Inventory transfers remain possible for maintenance; guards do not prove that
+arbitrary agent decisions preserve every supply chain. JSON memory is never launch evidence.
+
+## Finite, host-verified rocket goal (optional)
+
+Forever mode repeats the prompt; it does not enforce finite verifier checks and will not stop
+at a rocket. For a separately requested finite goal, start the world, then:
+
+```sh
+python runner.py prepare-goal
+```
+
+In OpenCode:
+
+```text
+/goal start goals/active.md
+```
+
+This binds a fresh launch baseline and pins a verifier that independently queries the live
+bridge over RCON. It rejects offline worlds, mismatched world/version/bridge identities,
+rollbacks before the baseline, old launches, and launch orders without a completion event.
+Only launches from runner-built silos count. A human can still help supply that silo, so it
+does not prove unaided play if the human intervenes. A same-user process with raw RCON/save
+access can bypass controls; this is an engineering guard, not an adversarial sandbox.
+
+## Pause, stop, save and resume
+
+`/goal pause` pauses continuation. `/goal stop` ends it. Neither closes Factorio or cancels
+an in-flight tool. Interrupt in-flight OpenCode work and ask the agent to cancel the character
+job and checkpoint when stopping. The server/factory can continue while the agent is paused.
+The game autosaves every two minutes; crashes may lose progress since the last finished save.
+On restart the runner selects the latest save in its own save directory. It never silently
+falls back from a corrupt save or resets the world. A checkpoint reply means requested,
+not durably saved: check the server log for completion before shutting down the server.
+MasterGoal itself requires `/goal resume` after an OpenCode restart, per its behavior.
+
+## Diagnostics and testing
+
+```sh
+python runner.py doctor
+python runner.py attach
+python runner.py observe
+python -m pip install -e ".[test,mcp]"
+python -m unittest discover -s tests -v
+python tools/live_smoke.py
+python tools/live_smoke.py --exercise
+```
+
+Read `runtime/create.log` or `runtime/server.log` on startup failures. If a startup process
+crashed leaving `runtime/start.lock`, confirm no other startup is active before removing it.
+Do not repeatedly kill/restart servers to clear an error. An occupied RCON port with a wrong
+world or password is rejected. Change ports in config deliberately before starting a new run.
+
+Implementation references: [Factorio command line](https://wiki.factorio.com/Command_line_parameters),
+[2.0.72 runtime API](https://lua-api.factorio.com/2.0.72/index-runtime.html),
+[MasterGoal](https://github.com/darkmatter2222/opencode_mastergoal).
