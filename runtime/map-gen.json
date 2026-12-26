@@ -1,0 +1,10 @@
+{
+  "seed": 222222,
+  "peaceful_mode": true,
+  "starting_area": 2,
+  "autoplace_controls": {
+    "enemy-base": {
+      "size": 0
+    }
+  }
+}

@@ -1,10 +1,33 @@
 .venv/
 __pycache__/
 *.egg-info/
-runtime/
+
 runner.local.json
 opencode.json
 opencode.jsonc
 .mastergoal-runtime/
 goals/active.md
 goals/binding.json
+
+# --- runtime/ : commit text logs + world metadata only ---
+# Exclude everything under runtime/ by default ...
+runtime/*
+# ... then re-include the safe, secret-free files and log subdirs.
+!runtime/server.log
+!runtime/create.log
+!runtime/events.jsonl
+!runtime/server-process.json
+!runtime/server-settings.json
+!runtime/map-gen.json
+!runtime/server.ini
+!runtime/viewer.ini
+!runtime/server/
+!runtime/viewer/
+# Re-exclude runtime subdir contents (saves, temp, locks, caches, secrets) ...
+runtime/server/*
+runtime/viewer/*
+# ... except the Factorio text logs.
+!runtime/server/factorio-current.log
+!runtime/server/factorio-previous.log
+!runtime/viewer/factorio-current.log
+!runtime/viewer/factorio-previous.log

@@ -1,0 +1,36 @@
+   0.000 2026-12-26 14:53:12; Factorio 2.1.28 (build 88205, win64, steam)
+   0.000 Operating system: Windows 11 (build 26200) 
+   0.000 Program arguments: "C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\factorio.exe" "--config" "C:\Users\ryans\source\repos\factorio-runner\runtime\server.ini" "--mod-directory" "C:\Users\ryans\source\repos\factorio-runner\runtime\mods" "--create" "C:\Users\ryans\source\repos\factorio-runner\runtime\server\saves\initial.zip" "--map-gen-settings" "C:\Users\ryans\source\repos\factorio-runner\runtime\map-gen.json" 
+   0.000 Config path: C:/Users/ryans/source/repos/factorio-runner/runtime/server.ini
+   0.001 Read data path: C:/Program Files (x86)/Steam/steamapps/common/Factorio/data
+   0.001 Write data path: C:/Users/ryans/source/repos/factorio-runner/runtime/server [126232/952870MB]
+   0.001 Binaries path: C:/Program Files (x86)/Steam/steamapps/common/Factorio/bin
+   0.006 System info: [CPU: AMD Ryzen 9 9950X 16-Core Processor, 32 cores, RAM: 29518/63121 MB, page: 73227/137503 MB, virtual: 4281/134217727 MB, extended virtual: 0 MB]
+   0.022 Memory info:
+   0.022  [0]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.022  [1]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.022  [2]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.022  [3]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.029 Running in headless mode
+   0.029 Audio is disabled
+   0.031 Info ModManager.cpp:455: FeatureFlag: 
+   0.033 Loading mod core 0.0.0 (data.lua)
+   0.042 Loading mod base 2.1.28 (data.lua)
+   0.174 Loading mod base 2.1.28 (data-updates.lua)
+   0.208 Checksum for core: 2148909959
+   0.208 Checksum of base: 3616331504
+   0.208 Checksum of factorio-runner: 0
+   0.306 Prototype list checksum: 2955447631
+   0.333 Info PlayerData.cpp:566: Cloud player-data.json unavailable
+   0.333 Info PlayerData.cpp:582: Local player-data.json unavailable
+   0.334 Info GlobalContext.cpp:1349: Resetting config.
+   0.334 Factorio initialised
+   0.334 Info Create.cpp:32: Creating new map C:\Users\ryans\source\repos\factorio-runner\runtime\server\saves\initial.zip
+   0.339 Blueprint storage "blueprint-storage-2.dat" was not found, trying to load previous version storage "blueprint-storage.dat"
+   0.782 Loading level.dat: 794233 bytes.
+   0.782 Info Scenario.cpp:146: Map version 2.1.28-4
+   0.792 Blueprint storage "blueprint-storage-2.dat" was not found, trying to load previous version storage "blueprint-storage.dat"
+   0.796 Checksum for script __level__/control.lua: 3368906707
+   0.797 Checksum for script __factorio-runner__/control.lua: 2252575183
+Done.
+   0.872 Goodbye

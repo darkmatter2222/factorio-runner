@@ -1,0 +1,14 @@
+{
+  "name": "Factorio Runner",
+  "description": "Private local agent world",
+  "visibility": {
+    "public": false,
+    "lan": false
+  },
+  "require_user_verification": false,
+  "max_players": 4,
+  "auto_pause": false,
+  "autosave_interval": 2,
+  "autosave_slots": 5,
+  "allow_commands": "admins-only"
+}

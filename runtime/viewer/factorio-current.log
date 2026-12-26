@@ -1,0 +1,109 @@
+   0.000 2026-12-26 15:02:35; Factorio 2.1.28 (build 88205, win64, steam)
+   0.000 Operating system: Windows 11 (build 26200) 
+   0.000 Initializing Steam API.
+   0.000 Program arguments: "C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\Factorio.exe" "--config" "C:\Users\ryans\source\repos\factorio-runner\runtime\viewer.ini" "--mod-directory" "C:\Users\ryans\source\repos\factorio-runner\runtime\mods" "--mp-connect" "127.0.0.1:34197" 
+   0.000 Config path: C:/Users/ryans/source/repos/factorio-runner/runtime/viewer.ini
+   0.000 Read data path: C:/Program Files (x86)/Steam/steamapps/common/Factorio/data
+   0.001 Write data path: C:/Users/ryans/source/repos/factorio-runner/runtime/viewer [126213/952870MB]
+   0.001 Binaries path: C:/Program Files (x86)/Steam/steamapps/common/Factorio/bin
+   0.006 System info: [CPU: AMD Ryzen 9 9950X 16-Core Processor, 32 cores, RAM: 29943/63121 MB, page: 73397/137503 MB, virtual: 4374/134217727 MB, extended virtual: 0 MB]
+   0.027 Memory info:
+   0.027  [0]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.027  [1]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.027  [2]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.027  [3]: G Skill Intl F5-6000J3636F16G 16384 MB 3600 MHz 1.1 v 64|64
+   0.036 Display options: [FullScreen: true] [VSync: true] [UIScale: automatic (100.0%)] [Native DPI: true] [Screen: 4294967295] [Special: lmw] [Lang: en]
+   0.470 Video driver: windows
+   0.470 Available displays: 4
+   0.470  [0]: \\.\DISPLAY1 - NVIDIA GeForce RTX 5090 {0x05, [0,0], 2560x1440, 32bit, 59Hz}
+   0.471  [1]: \\.\DISPLAY2 - NVIDIA GeForce RTX 5090 {0x01, [-1920,-1084], 1920x1080, 32bit, 60Hz}
+   0.471  [2]: \\.\DISPLAY3 - NVIDIA GeForce RTX 5090 {0x01, [0,-1080], 1920x1080, 32bit, 60Hz}
+   0.472  [3]: \\.\DISPLAY4 - NVIDIA GeForce RTX 5090 {0x01, [-1920,0], 1920x1080, 32bit, 60Hz}
+   0.518 [Direct3D11] Display: 4294967295, Output: 0, DisplayAdapter: 0, RenderingAdapter: -1; d3dcompiler_47.dll
+   0.701 Initialised Direct3D[0]: NVIDIA GeForce RTX 5090; id: 10de-2b85; driver: nvldumdx.dll 32.0.16.1088
+   0.701   D3D Feature Level: 11.1, DXGI 1.5+, SwapChain: 3,flip-discard,-,-,-,none
+   0.701   [Local Video Memory] Budget: 31419MB, CurrentUsage: 6MB, Reservation: 0/15837MB
+   0.701   [Non-Local Vid.Mem.] Budget: 45969MB, CurrentUsage: 0MB, Reservation: 0/23112MB
+   0.701   Tiled resources: Tier 2
+   0.701   Unified Memory Architecture: No
+   0.701   BGR 565 Supported: Yes
+   0.701   MaximumFrameLatency: 3, GPUThreadPriority: 0
+   0.703 Graphics settings preset: very-high
+   0.703   Dedicated video memory size 32187 MB
+   0.730 Desktop composition is active.
+   0.730 Graphics options: [Graphics quality: high] [Video memory usage: all] [DXT: high-quality]
+   0.730                   [Max threads (load/render): 32/8] [Max texture size: 0] [Tex.Stream.: false] [Rotation quality: normal] [Other: STDCWTl] [B:0,C:0,S:100]
+   0.787 [Audio] Driver:wasapi, Device:Default device, Depth:32, Channels:8, Frequency:44100
+   0.907 Logitech LED Controller initialized.
+   0.931 Info ModManager.cpp:455: FeatureFlag: 
+   0.934 Loading mod core 0.0.0 (data.lua)
+   0.952 Loading mod base 2.1.28 (data.lua)
+   1.125 Loading mod base 2.1.28 (data-updates.lua)
+   1.179 Checksum for core: 2148909959
+   1.179 Checksum of base: 3616331504
+   1.179 Checksum of factorio-runner: 0
+   1.308 Prototype list checksum: 2955447631
+   1.346 Loading sounds...
+   1.570 Info PlayerData.cpp:564: Cloud player-data.json available
+   1.573 Post-data load graphics options: [Light occlusion: no]
+   1.700 Initial atlas bitmap size is 16384
+   1.714 Created an atlas bitmap (size 16384x16384) [none]
+   1.715 Created an atlas bitmap (size 16384x12212) [none]
+   1.715 Created an atlas bitmap (size 16384x7456) [low-object]
+   1.716 Created an atlas bitmap (size 16384x12092) [corpse-decay]
+   1.716 Created an atlas bitmap (size 8192x4348) [decal]
+   1.716 Created an atlas bitmap (size 4096x1284) [none]
+   1.716 Created an atlas bitmap (size 8192x5632) [mipmap, linear-minification, linear-magnification, linear-mip-level]
+   1.717 Created an atlas bitmap (size 4096x1632) [smoke, mipmap, linear-minification, linear-magnification]
+   1.717 Created an atlas bitmap (size 16384x7568) [terrain, mipmap, linear-minification, linear-mip-level]
+   1.717 Created an atlas bitmap (size 4096x2800) [terrain-effect-map, mipmap, linear-minification, linear-mip-level]
+   1.717 Created an atlas bitmap (size 4096x3088) [mipmap]
+   1.717 Created an atlas bitmap (size 8192x2592) [icon, not-compressed, mipmap, linear-minification, linear-magnification, linear-mip-level, ]
+   1.718 Created an atlas bitmap (size 16384x4060) [alpha-mask]
+   1.727 Created an atlas bitmap (size 16384x16376) [shadow, linear-magnification, alpha-mask]
+   1.728 Created an atlas bitmap (size 4096x2172) [shadow, linear-magnification, alpha-mask]
+   1.729 Created an atlas bitmap (size 8192x2352) [shadow, mipmap, linear-magnification, alpha-mask]
+   1.729 Created an atlas bitmap (size 4096x176) [icon-background, not-compressed, mipmap, linear-minification, linear-magnification, linear-mip-level, ]
+   1.729 Loading 3D bitmaps: 5
+   1.735 Texture processor created (4096). GPU accelerated compression Supported: yes, Enabled: yes/yes. Test passed. YCoCgDXT PSNR: 35.83, BC3 PSNR: 33.82
+   1.762 Parallel sprite loader initialized (threads: 31, bitmaps: 4747)
+   6.712 Sprites loaded
+   6.724 Generated mipmaps (4) for atlas [2] of size 16384x7456   
+   6.735 Generated mipmaps (3) for atlas [6] of size 8192x5632   
+   6.746 Generated mipmaps (3) for atlas [7] of size 4096x1632   
+   6.757 Generated mipmaps (3) for atlas [8] of size 16384x7568   
+   6.768 Generated mipmaps (3) for atlas [9] of size 4096x2800   
+   6.814 Generated mipmaps (3) for atlas [10] of size 4096x3088   
+   6.825 Generated mipmaps (5) for atlas [11] of size 8192x2592   
+   6.837 Generated mipmaps (3) for atlas [15] of size 8192x2352   
+   6.851 Custom mipmaps uploaded (2371)
+   6.869 Estimated VRAM usage for textures: 1618.36 MB (Atlases: 1612.88 MB, Textures: 5.48 MB)
+   6.869 Real VRAM usage for the whole program: 1873.90 MB
+   6.872 Info GlobalContext.cpp:1349: Resetting config.
+   6.958 Factorio initialised
+   6.961 Steam Storage Quota: 23048/23841
+   6.964 Joining game IP ADDR:({127.0.0.1:34197})
+   6.964 Info UDPSocket.cpp:44: Opening socket
+   6.965 Info ClientMultiplayerManager.cpp:610: UpdateTick(18446744073709551615) changing state from(Ready) to(Connecting)
+   7.007 Info ClientSynchronizer.cpp:27: Initialized Synchronizer local peer(1) latency(32).
+   7.007 Info ClientMultiplayerManager.cpp:610: UpdateTick(18446744073709551615) changing state from(Connecting) to(ConnectedWaitingForMap)
+   7.007 Info ClientRouter.cpp:303: ConnectionAccepted
+   7.079 Info ClientMultiplayerManager.cpp:749: Received mapReadyForDownload
+   7.080 Downloading file C:\Users\ryans\source\repos\factorio-runner\runtime\viewer\temp\mp-download.zip (894701 B, auxiliary 129 B, 1780 blocks)
+   7.081 Info ClientMultiplayerManager.cpp:610: UpdateTick(18446744073709551615) changing state from(ConnectedWaitingForMap) to(ConnectedDownloadingMap)
+   7.133 Finished download (0 s, 894 kB, 17.2 MB/s)
+   7.141 Info ClientMultiplayerManager.cpp:729: updateTick(18446744073709551615) map download finished creating scenario
+   7.146 Info ClientMultiplayerManager.cpp:610: UpdateTick(18446744073709551615) changing state from(ConnectedDownloadingMap) to(ConnectedLoadingMap)
+   7.147 Loading map C:\Users\ryans\source\repos\factorio-runner\runtime\viewer\temp\mp-download.zip: 894701 bytes.
+   7.189 Loading level.dat: 1269452 bytes.
+   7.189 Info Scenario.cpp:146: Map version 2.1.28-4
+   7.201 Loading blueprint storage: Local timestamp -1, Cloud timestamp -1
+   7.201 Blueprint storage "blueprint-storage-2.dat" was not found, trying to load previous version storage "blueprint-storage.dat"
+   7.201 Loading blueprint storage: Local timestamp -1, Cloud timestamp -1
+   7.201 Loading script.dat: 2576 bytes.
+   7.204 Checksum for script __level__/control.lua: 3368906707
+   7.205 Checksum for script __factorio-runner__/control.lua: 57539730
+   7.224 Info ClientMultiplayerManager.cpp:610: UpdateTick(24427) changing state from(ConnectedLoadingMap) to(TryingToCatchUp)
+   7.242 Info ClientMultiplayerManager.cpp:610: UpdateTick(24437) changing state from(TryingToCatchUp) to(WaitingForCommandToStartSendingTickClosures)
+   7.306 Info ClientMultiplayerManager.cpp:610: UpdateTick(24437) changing state from(WaitingForCommandToStartSendingTickClosures) to(InGame)
+   7.340 Info InputActionHandler.cpp:5113: UpdateTick (24439) processed PlayerJoinGame peerID(1) playerIndex(0) mode(connect) 
