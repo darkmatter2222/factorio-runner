@@ -37,20 +37,28 @@ class RconTests(unittest.TestCase):
         def server(s):
             self.assertEqual(Rcon._read(s),(1,3,b'secret'))
             Rcon._send(s,1,0,'');Rcon._send(s,1,2,'')
-            self.assertEqual(Rcon._read(s)[0],2);self.assertEqual(Rcon._read(s)[0],3)
+            ident,_,command=Rcon._read(s)
+            self.assertEqual(ident,2)
+            import re
+            marker=re.search(rb'__factorio_runner_end_[a-f0-9]+__',command).group()
+            # No second request is required to complete this reply.
+            s.settimeout(.05)
+            with self.assertRaises(socket.timeout):s.recv(1)
+            s.settimeout(2)
             payload='hello π'.encode()
             for body in [payload[:-1],payload[-1:]]:
                 data=struct.pack('<ii',2,0)+body+b'\0\0'
                 frame=struct.pack('<i',len(data))+data
                 for b in frame:s.sendall(bytes([b]))
-            Rcon._send(s,3,0,'runner-end')
+            Rcon._send(s,2,0,marker[:12].decode())
+            Rcon._send(s,2,0,marker[12:].decode())
         c,t,errors=self.fake_server(server)
-        self.assertEqual(c.command('test'),'hello π');t.join();self.assertFalse(errors)
+        self.assertEqual(c.command('/silent-command rcon.print(1)'),'hello π');t.join();self.assertFalse(errors)
 
     def test_auth_rejected(self):
         def server(s):Rcon._read(s);Rcon._send(s,-1,2,'')
         c,t,e=self.fake_server(server)
-        with self.assertRaisesRegex(RconError,'authentication'):c.command('test')
+        with self.assertRaisesRegex(RconError,'authentication'):c.command('/silent-command rcon.print(1)')
         t.join();self.assertFalse(e)
 
     def test_truncated_packet(self):
@@ -72,6 +80,7 @@ class RconTests(unittest.TestCase):
         with patch.object(c,'command',return_value='{"ok":false,"error":"Wrong world"}'):
             with self.assertRaisesRegex(RconError,'Wrong world'):c.call({'op':'hello'})
 
+    @unittest.skipUnless(importlib.util.find_spec("lupa"), "Install .[test]")
     def test_payload_is_lua_string_not_code(self):
         from lupa import LuaRuntime
         l=LuaRuntime();received=[]
@@ -83,6 +92,19 @@ class RconTests(unittest.TestCase):
             self.assertEqual(c.call(q),42)
             l.execute(command.call_args.args[0].removeprefix('/silent-command '))
         self.assertEqual(json.loads(received[0]),q)
+
+    @unittest.skipUnless(importlib.util.find_spec("lupa"), "Install .[test]")
+    def test_outer_lua_error_is_reported_before_terminator(self):
+        from lupa import LuaRuntime
+        l=LuaRuntime();output=[]
+        l.globals().capture=output.append
+        l.globals().encode=lambda v:json.dumps(dict(v.items()))
+        l.execute('rcon={print=capture};helpers={table_to_json=encode}')
+        command=Rcon._framed_command('/silent-command error("recipe compatibility failure")','MARKER')
+        l.execute(command.removeprefix('/silent-command '))
+        self.assertEqual(output[-1],'MARKER')
+        self.assertFalse(json.loads(output[0])['ok'])
+        self.assertIn('recipe compatibility failure',json.loads(output[0])['error'])
 
 class PersistenceTests(unittest.TestCase):
     def test_initialization_is_idempotent_and_secret_not_in_config(self):
