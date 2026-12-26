@@ -81,11 +81,11 @@ def readiness(client):
     return hello
 
 
-def start(root=ROOT, watch=False):
+def start(root=ROOT, watch=False, controller=False):
     root = Path(root).resolve()
     with start_lock(root):
         cfg = load(root) if (root / 'runner.local.json').exists() else initialize(root)
-        client = Client(root)
+        client = Client(root, controller=True) if controller else Client(root)
         if reachable(cfg):
             # Occupied by wrong world/auth failure: fail; never replace or reset it.
             client.bootstrap()

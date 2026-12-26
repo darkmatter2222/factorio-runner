@@ -363,4 +363,34 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result['requested'],5)
         self.assertTrue(result['partial'])
 
+
+    def test_layout_uses_live_rotated_ports_without_creating_entities(self):
+        self.lua.execute('''
+        local p=prototypes.item['stone-furnace'].place_result
+        p.type='boiler';p.tile_width=3;p.tile_height=2
+        p.fluidbox_prototypes={{index=1,filter={name='water'},pipe_connections={{
+          positions={{x=1,y=0.5},{x=-0.5,y=1},{x=-1,y=-0.5},{x=0.5,y=-1}},
+          direction=4,connection_type='normal',flow_direction='input-output',connection_category={'default'}}}}}
+        surface.create_entity=function() error('Read-only layout attempted construction') end
+        ''')
+        reply=self.call('layout',{'entities':[{'item':'stone-furnace','position':{'x':4,'y':4},'direction':4}]})
+        self.assertTrue(reply['ok'],reply)
+        node=reply['result']['nodes'][0];port=node['ports'][0]
+        self.assertEqual(node['position'],{'x':4,'y':4.5})
+        self.assertEqual(port['position'],{'x':3.5,'y':5.5})
+        self.assertEqual(port['direction'],8)
+        self.assertEqual(port['filter'],'water')
+        self.assertEqual(self.g.consumed,0)
+
+    def test_layout_rejects_uncharted_and_protected_sites(self):
+        self.lua.execute("char.force.is_chunk_charted=function() return false end")
+        args={'entities':[{'item':'stone-furnace','position':{'x':4,'y':4}}]}
+        self.assertIn('charted',self.call('layout',args)['error'])
+        self.lua.execute('''
+        char.force.is_chunk_charted=function() return true end
+        local p=prototypes.item['stone-furnace'].place_result;p.tile_width=2;p.tile_height=2
+        storage.runner.modules={protected={bounds={2,2,6,6},entities={}}}
+        ''')
+        self.assertIn('protected',self.call('layout',args)['error'])
+
 if __name__=='__main__':unittest.main()

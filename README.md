@@ -1,3 +1,37 @@
+# Standalone Qwen Factorio player
+
+The preferred launcher is now **`play.cmd`** (Windows) or **`python runner.py play`**.
+OpenCode, MasterGoal, Node and MCP are optional for this path. Qwen4-35B-A3B chooses
+objectives; a persistent controller handles navigation, executable skills and recovery
+while the model is thinking. Steam remains the visible follower client.
+
+Stop the old goal loop before switching, then:
+
+```cmd
+git pull --ff-only origin main
+python runner.py play --check
+play.cmd
+```
+
+Defaults: `http://databrick:8110/v1`, model `qwen4-35b-a3b`. Override with `--base-url`
+and `--model`, or copy `agent.example.json` to `agent.local.json`. The check verifies a
+real structured model response without starting the game. The launcher then discovers
+Steam, starts/resumes the isolated world and opens the follower viewer.
+
+Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
+(select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
+Do not delete runtime or saves. Bridge revision 7 is required; older running servers
+need a checkpoint-confirmed restart. Revision 7 adds read-only layout geometry; stop and checkpoint the old session before upgrading.
+
+See [standalone setup, skills, recovery and validation](docs/STANDALONE_PLAYER.md).
+The implementation has automated regression coverage; live Qwen/Steam timing, power,
+science and a full rocket run still need testing. No guaranteed victory is claimed.
+
+---
+
+The sections below document earlier OpenCode-based releases. Standalone instructions
+above take precedence for `play`; legacy OpenCode remains available when it is stopped.
+
 ## More responsive gameplay (bridge revision 6)
 
 32-step player turns replace eight-step forced summaries. The repeated goal is 74%

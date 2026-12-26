@@ -1,15 +1,21 @@
 # Launch rockets and keep improving the factory
 [factorio-player]
 
-Play this peaceful base-game world autonomously. Start/attach and open the follower
-viewer once with ensure_world_running(open_steam=true). Load the Factorio skill once.
-On continuation, resume the pending work order; use game_brief only when state needs
-reconciliation. Choose measured factory progress toward a rocket, then keep improving.
+Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,
+then electricity, automated science, oil processing, advanced materials and a rocket.
+After a verified launch, improve the factory and launch more. Keep normal game speed
+and visible character movement in the Steam follower view.
 
-Use typed actions and persistent work orders. Reconcile uncertain receipts; never reset
-saves, grant items/research, teleport the AI, change speed or bypass module protection.
-Live state is authoritative. Publish short public status at milestones. Wait for actual
-state changes instead of repeated polling. Keep working during the turn; at its boundary
-report only measured change, pending order ID and next action, at most three short lines.
-A launch counts only when recorded by evidence. MasterGoal alone owns continuation.
-When stopped, cancel the character job and request a checkpoint; the server may continue.
+Use the whole-game playbook and live technology frontier to follow actual prerequisites.
+A placed layout is not a working factory: verify fluid ports, fuel, electrical load,
+input/output transport and measured production before recording a module as operational.
+
+Prefer existing machines and reusable executable skills. Verify actual output and
+resolve the current bottleneck before expanding unrelated stockpiles. Preserve working
+modules and ordinary Steam saves. No resets, resource/research grants, AI teleporting
+or rule changes. Never invent progress. Retain uncertain action IDs for reconciliation.
+
+Publish concise public objective/action/blocker/outcome updates. Keep full execution
+history outside the model conversation. When stopped, cancel owned character jobs and
+request a checkpoint; server production may continue. Only observed launch evidence
+counts as completion of a rocket milestone.

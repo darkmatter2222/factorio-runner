@@ -1,17 +1,15 @@
 # Factorio Runner operating contract
 
-The user's normal entry point is `/goal forever goal.md` in this repository.
-Use the factorio agent and load its skill; the skill contains the gameplay API/procedure.
-The game index and source are references for the explicitly selected repair agent.
-During gameplay load the relevant playbook instead of rereading implementation source.
-Use brief and a single compact work-order; preserve deferred hypotheses and retry budgets
-through compaction. Investigation is bounded; known independent prerequisites take priority.
-One-time dependency/plugin setup is documented in README.md. Do not create another scheduler.
+The preferred entry point is `python runner.py play` / `play.cmd`: a standalone Qwen
+planner with a persistent game controller. Read docs/STANDALONE_PLAYER.md. OpenCode and
+MasterGoal remain optional legacy clients; never run their goal loop beside standalone
+play. The standalone runtime owns execution and continuation when selected. The user's
+request to add this launcher supersedes the previous MasterGoal-only architecture.
 
 ## Authority and scope
 
 - Live Factorio state is authoritative. Memory and task notes are intentions.
-- MasterGoal owns continuation; forever mode never declares a finite success.
+- Exactly one selected runtime owns continuation. Standalone play keeps improving after a launch; legacy MasterGoal forever remains available when standalone is stopped.
 - The game bridge owns inventory, reach/collision checks, jobs, receipts and evidence.
 - Start/attach is authorized for this repo's isolated local world and Steam viewer.
 - Do not reset saves, grant items beyond bootstrap, unlock research, teleport, or change speed.

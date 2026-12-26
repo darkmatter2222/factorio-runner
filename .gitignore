@@ -34,3 +34,5 @@ runtime/viewer/*
 
 node_modules/
 *.factorio-backup
+
+agent.local.json

@@ -1,4 +1,4 @@
-"""MCP is a tool interface; MasterGoal remains the only continuation scheduler."""
+"""Legacy MCP interface; do not run its goal loop alongside standalone play."""
 import json
 import time
 from pathlib import Path

@@ -26,6 +26,11 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(result['state'],'attached');prep.assert_not_called();spawn.assert_not_called()
             self.client.request.assert_any_call('observe',{})
 
+    def test_standalone_start_uses_its_existing_controller_lease(self):
+        with patch.object(life,'Client',return_value=self.client) as constructor,patch.object(life,'reachable',return_value=True):
+            life.start(self.root,controller=True)
+            constructor.assert_called_once_with(self.root.resolve(),controller=True)
+
     def test_wrong_world_is_not_reset(self):
         self.client.bootstrap.side_effect=RuntimeError('Wrong world')
         with patch.object(life,'Client',return_value=self.client),patch.object(life,'reachable',return_value=True),patch.object(life,'prepare') as prep:

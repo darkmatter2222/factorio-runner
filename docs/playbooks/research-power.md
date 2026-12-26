@@ -31,3 +31,18 @@ Use placement before consuming machines, then verify fluid input/output, engine 
 pole coverage and lab status. Do not assume touching machines are connected or that a pole
 implies working generation. Supply the required science packs and observe research advance.
 A no_power fix is not evidence that a separate craft-item trigger was satisfied.
+
+## Standalone steam-cell contract
+
+Use power_cell with a complete new source-to-load layout: pump, water path, fueled boiler,
+steam path, engine, poles, and an electric machine with useful work supplied. The controller
+reads live geometry automatically, rejects incompatible/absent paths and verifies the
+working load afterward. An empty lab with no selected research is not a useful load.
+Predicted geometry can be inspected first with layout. Normal cardinal connections are
+supported; underground fluid networks are not certified by this preflight.
+
+For repairing an existing network, inspect actual entity and spatial evidence. Use a
+bounded work_order for supplied/rotated existing machines with a power_supply completion
+check, or build a preflighted additional cell. Do not rebuild a working plant to hide a
+failed check. Sustained power for two seconds proves a short acceptance sample, not an
+unlimited fuel reserve or enough power for future expansion.

@@ -5,17 +5,24 @@ from .config import ROOT, load
 from .rcon import Rcon
 from .locking import file_lock
 
-READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers','entity','build_sites','spatial'}
+READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers','entity','build_sites','spatial','layout'}
 ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint','pickup','follow','unfollow','approach','announce'}
 
 class Client:
-    def __init__(self, root=ROOT):
+    def __init__(self, root=ROOT, controller=False):
+        self.controller = controller
         self.root = Path(root)
         self.cfg = load(self.root)
         password = (self.root / 'runtime/rcon-password.txt').read_text().strip()
         self.rcon = Rcon(self.cfg['host'], self.cfg['rcon_port'], password)
 
     def request(self, operation, args=None, action_id=None):
+        if operation in ACTIONS-{'follow','unfollow','announce'} and not self.controller:
+            with file_lock(self.root/'runtime/controller.guard'):
+                return self._request(operation,args,action_id)
+        return self._request(operation,args,action_id)
+
+    def _request(self, operation, args=None, action_id=None):
         if operation not in READS | ACTIONS:
             raise ValueError('Unsupported operation')
         request = dict(op=operation, args=args or {}, world_id=self.cfg['world_id'])
@@ -27,16 +34,17 @@ class Client:
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') != 6:
-                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 6. Do not reset the world.')
+            if result.get('bridge_revision') != 7:
+                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 7. Do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
-        if operation == 'observe':
+        if operation == 'observe' and not self.controller:
             from .progress import track_progress
             # Advisory persistence must never turn a successful read into a failure.
             try:result['harness']=track_progress(self.root,result)
             except (OSError, ValueError, RuntimeError) as exc:
                 result['harness']={'warning':'Progress monitor unavailable: '+str(exc)}
+        if operation=='observe' and self.controller:return result
         log = self.root / 'runtime/events.jsonl'
         log.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.root/'runtime/events.guard',timeout=10):

@@ -1,9 +1,9 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 6
+local REVISION = 7
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
-  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true}
+  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
   assert(storage.runner, 'World not initialized: use runner start')
   local s=storage.runner
@@ -182,7 +182,7 @@ local function hello()
     character=c.unit_number,surface=c.surface.name,force=c.force.name,
     rules='base-game, peaceful, bounded character actions, charted-map observations',
     capabilities={'observe','scan','inspect','placement','walk','mine','craft','build','transfer','set_recipe',
-      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status','pickup','resources','viewers','follow','unfollow','entity','build_sites','spatial','approach','announce'}}
+      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status','pickup','resources','viewers','follow','unfollow','entity','build_sites','spatial','layout','approach','announce'}}
 end
 local function recipe_categories(recipe)
   -- 2.1 removed category/additional_categories in favor of categories.
@@ -515,6 +515,48 @@ handlers.build_sites=function(a)
   while #found>8 do table.remove(found) end
   return {tick=game.tick,sites=found,note='Reachable build-distance candidates, not reserved. Recheck before construction.'}
 end
+-- Read-only projected geometry. Uses live prototypes, never temporary entities.
+handlers.layout=function(a)
+  assert(type(a.entities)=='table' and #a.entities>0 and #a.entities<=24,'Provide 1..24 layout entities')
+  local c=actor();local nodes={}
+  local function rotate(p,d)
+    if d==4 then return {x=-p.y,y=p.x} end
+    if d==8 then return {x=-p.x,y=-p.y} end
+    if d==12 then return {x=p.y,y=-p.x} end
+    return {x=p.x,y=p.y}
+  end
+  for i,v in ipairs(a.entities) do
+    local item=prototypes.item[v.item];assert(item and item.place_result,'Unknown placeable item')
+    local proto=item.place_result;local d=integer(v.direction or 0,0,15);assert(d%4==0,'Cardinal layout directions required')
+    local p=pos(v.position);assert(charted(p),'Layout must be in charted terrain')
+    local w,h=proto.tile_width,proto.tile_height
+    if d==4 or d==12 then w,h=h,w end
+    p.x=w%2==0 and math.floor(p.x+0.5) or math.floor(p.x)+0.5
+    p.y=h%2==0 and math.floor(p.y+0.5) or math.floor(p.y)+0.5
+    local l=rotate(proto.collision_box.left_top,d);local r=rotate(proto.collision_box.right_bottom,d)
+    local b={p.x+math.min(l.x,r.x),p.y+math.min(l.y,r.y),p.x+math.max(l.x,r.x),p.y+math.max(l.y,r.y)}
+    for _,m in pairs(state().modules) do local mb=m.bounds
+      assert(b[3]<mb[1] or b[1]>mb[3] or b[4]<mb[2] or b[2]>mb[4],'Layout overlaps protected module')
+    end
+    local n={ref='cell'..(i-1),name=proto.name,type=proto.type,position=p,direction=d,bounds=b,ports={},
+      can_place=c.surface.can_place_entity{name=proto.name,position=p,direction=d,force=c.force.name}}
+    for _,box in pairs(proto.fluidbox_prototypes or {}) do
+      for _,port in pairs(box.pipe_connections) do
+        local offset=port.positions[d/4+1]
+        assert(offset,'Missing cardinal port geometry')
+        n.ports[#n.ports+1]={box=box.index,position={x=p.x+offset.x,y=p.y+offset.y},
+          direction=(port.direction+d)%16,connection_type=port.connection_type,flow=port.flow_direction,
+          categories=port.connection_category,filter=box.filter and box.filter.name or nil}
+      end
+    end
+    if proto.type=='electric-pole' then
+      n.supply=proto.get_supply_area_distance('normal');n.wire=proto.get_max_wire_distance('normal')
+    end
+    n.electric=proto.electric_energy_source_prototype~=nil
+    nodes[#nodes+1]=n
+  end
+  return {tick=game.tick,nodes=nodes,note='Projected normal-quality cardinal geometry; placement rechecked during execution. Predicted connections require live verification.'}
+end
 handlers.spatial=function(a)
   assert(type(a.entities)=='table' and #a.entities<=64,'Provide at most 64 entity references')
   local nodes={};local edges={};local warnings={}
@@ -656,7 +698,7 @@ local argument_names={
  technology='name',job='',modules='',evidence='',viewers='',action_status='id',
  walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks',
  craft='recipe count',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
- build_sites='item center radius direction',spatial='entities',
+ build_sites='item center radius direction',spatial='entities',layout='entities',
  transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
  research='technology',rotate='name position unit_number reverse',launch='name position unit_number',cancel='',
  register_module='id purpose bounds entities depends_on ports',checkpoint='',follow='player zoom',unfollow='player',

@@ -1,3 +1,26 @@
+# Standalone controller and bridge revision 7 validation
+
+148 Python/Lua/MCP tests and 8 Node compatibility tests passed locally. TypeScript
+checking, Python compilation and the standalone CLI help entry point passed. The model
+adapter uses an actual local HTTP fixture server; this is not the user's Qwen endpoint.
+Lua tests execute bridge code against mocks, not the Factorio engine.
+
+New coverage includes asynchronous planning without blocking game ticks, bounded context,
+persisted jobs/receipts, missing saved receipts, uncertain-mutation pause, bounded path
+recovery, measured gathering/crafting/production, exact transfers, startup controller
+lease inheritance, external pause/resume, health response, live-graph prerequisite
+selection, and construction checks. Layout cases cover rotated prototype ports, charting,
+protected footprints, collisions, water/steam incompatibility, direction/offset failures,
+missing water, disconnected poles and missing loads. Power completion rejects a working
+generator when its load is unpowered or on a different network and requires sustained evidence.
+
+Not executed here: live Windows/Steam binding, user's actual Qwen service, actual port
+projection/physics in Factorio, all production stages, multiple seeds, or a full rocket
+launch. These remain required acceptance gates. See [API audit](API_AUDIT.md),
+[whole-game coverage](playbooks/whole-game.md) and [standalone instructions](STANDALONE_PLAYER.md).
+Do not confuse a knowledge index, predicted layout, mocked regression or connection test
+with a live end-to-end result. Historical results follow.
+
 # Revision 6 validation
 
 109 Python/Lua/MCP tests and 8 Node plugin tests passed; TypeScript type-check passed.

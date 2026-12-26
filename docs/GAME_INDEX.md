@@ -12,6 +12,18 @@ index, not a full copy of the wiki or proof that a recipe is available.
 | Movement, placement, transfers fail | [Recovery](playbooks/recovery.md) | failure receipt + targeted inspect | One bounded correction |
 | Oil, intermediate products, silo supply | [Production](playbooks/production.md) | live recipes, prerequisite tree, measured inputs | One tested production cell at a time |
 
+## Standalone knowledge retrieval
+
+`inspect playbook {"name":"whole_game"}` loads the complete objective/coverage map.
+Other names: index, production, research_power, logistics, oil, rocket, recovery.
+`inspect technology_frontier {"target":"rocket-silo"}` computes the unfinished live
+prerequisite graph, distinguishes triggers from science, and reports missing definitions.
+Load one relevant subject at a time; do not stuff the whole wiki into each model request.
+
+Read [whole-game coverage](playbooks/whole-game.md), [logistics](playbooks/logistics.md),
+[oil/fluids](playbooks/oil.md), and [rocket acceptance](playbooks/rocket.md). Coverage is
+not a claim that every indexed system has an executable controller or live validation.
+
 ## Contracts that avoid rediscovering tool mechanics
 
 - `inspect` reads charted entities at range; transfer/mining require reach.

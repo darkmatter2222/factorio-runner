@@ -18,6 +18,11 @@ def main():
     sub=p.add_subparsers(dest='command',required=True)
     init=sub.add_parser('init');init.add_argument('--binary')
     sub.add_parser('setup')
+    play=sub.add_parser('play',help='Standalone Qwen player; no OpenCode required')
+    play.add_argument('--goal',default='goal.md');play.add_argument('--base-url');play.add_argument('--model')
+    play.add_argument('--no-watch',action='store_true');play.add_argument('--attach',action='store_true')
+    play.add_argument('--check',action='store_true',help='Probe model and structured decisions without starting Factorio')
+    control=sub.add_parser('control');control.add_argument('action',choices=['status','pause','resume','stop','cancel'])
     s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
     for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor','brief']:
         sub.add_parser(name)
@@ -34,7 +39,13 @@ def main():
         if args.command=='mcp':
             from .server import serve
             serve();return
-        if args.command=='init':out=initialize(binary=args.binary)
+        if args.command=='play':
+            from .autonomy.runtime import run
+            out=run(args)
+        elif args.command=='control':
+            from .autonomy.runtime import send_control
+            out=send_control(args.action)
+        elif args.command=='init':out=initialize(binary=args.binary)
         elif args.command=='setup':out=setup()
         elif args.command=='start':out=start(watch=args.watch)
         elif args.command=='watch':out=watch_world()

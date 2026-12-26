@@ -1,0 +1,182 @@
+# Standalone Qwen player
+
+The new default is `python runner.py play` (or `play.cmd` on Windows). OpenCode,
+MasterGoal, Node and MCP are not required for this path. Qwen4-35B-A3B still chooses
+objectives. A persistent Python state machine controls the existing Lua bridge and
+Steam follower viewer. The game runs at normal speed; the AI visibly walks.
+
+## Start
+
+Stop the old `/goal` loop before switching controllers. Keep your existing world,
+runner.local.json and runtime directory. If the running bridge predates revision 7,
+checkpoint, confirm the save completed, and stop this repository's server/viewer first.
+This release updates the bridge to revision 7; a running older server must be restarted.
+
+```cmd
+git pull --ff-only origin main
+python runner.py play --check
+play.cmd
+```
+
+`--check` verifies `/v1/models` and an actual structured Qwen decision without starting
+Factorio. `play.cmd` starts/resumes the isolated world, opens the follower viewer and
+runs the controller. Python 3.11+ and Steam Factorio are required. The core is standard
+library Python; no additional package installation is needed for standalone play.
+
+Defaults match the endpoint in the supplied launcher output:
+`http://databrick:8110/v1`, model `qwen4-35b-a3b`. Override explicitly:
+
+```cmd
+python runner.py play --base-url http://databrick.home.arpa:8110/v1 --model qwen4-35b-a3b
+```
+
+For persistent options copy `agent.example.json` to ignored `agent.local.json`.
+`FACTORIO_LLM_URL` can set the endpoint; a command-line URL takes precedence.
+For an authenticated server put its key in the environment variable named by
+`api_key_env`, never in the goal or committed configuration. A missing model fails
+clearly; the launcher never substitutes a different model/provider. The backend must
+support OpenAI-style Chat Completions tools. The connection canary checks this contract;
+no shared backend chat template is rewritten.
+
+Use `--attach` to bind to an already running compatible world without starting/watching
+it. `--no-watch` skips opening the viewer. Linux: `sh play.sh`.
+
+## Control while Qwen is thinking
+
+In another terminal:
+
+```cmd
+python runner.py control status
+python runner.py control pause
+python runner.py control resume
+python runner.py control cancel
+python runner.py control stop
+```
+
+Commands are acknowledged in events/state, not assumed complete when queued. `pause`
+cancels an owned walking/mining job and retains skill intent; `resume` continues from
+measured state. `cancel` abandons the skill while preserving receipts. `stop` or Ctrl+C
+pauses, requests a checkpoint, and exits the controller. The game server, production
+and any queued crafting may continue. Check the server log for save completion before
+shutting the server down. Restarting `play` explicitly resumes saved intent.
+
+The controller never automatically cancels an unowned job from a previous harness.
+Stop that harness, reconcile its job/receipt and cancel it explicitly before switching.
+Only one standalone instance can hold the OS lease. Legacy CLI/MCP character mutations
+fail while that lease is held; observation and viewer controls remain available.
+
+## Execution model
+
+A single controller thread samples the game at a configurable 0.5-second interval,
+advances the current skill, saves state and handles controls. RCON latency adds to
+that interval; it is not a hard-real-time guarantee. One daemon thread performs the
+Qwen HTTP request. Active gameplay does not wait for that thread. Only the controller
+thread can mutate game state.
+
+The model receives a bounded current-state view, recent results and selected durable
+notes. It returns a single structured decision: inspect, execute a skill, or save a
+note. There is no expanding chat transcript and no compaction cycle. Public status
+summaries update the existing in-game panel. Hidden model reasoning is not logged or
+sent to the viewer.
+
+One successor can be planned while an active skill finishes. It waits for verified
+completion and fresh submission checks; a failed/cancelled predecessor invalidates it.
+A dropped HTTP response, invalid tool call or truncated model output never becomes a
+game action. Repeated bad decisions pause instead of generating endless blocked turns.
+
+## Executable skills
+
+| Skill | Execution and verification |
+|---|---|
+| navigate / explore | Native Factorio pathfinding, segments up to 48 tiles, two alternate detours, observed arrival; no teleporting |
+| gather | Approach a charted resource/tree reference, mine in bounded batches, measure requested inventory increase; optional `item` handles outputs such as wood |
+| craft | Exact live recipe, bounded queue, deterministic product verification |
+| supply / collect | Approach, named inventory transfer, exact moved-count check |
+| smelt | Existing furnace, identify live inventory names, verify one-input recipe, fuel/feed, wait for output and collect up to 50 items |
+| build_cell | Material reservations, supplied layout, sequential placement/recipe/inputs, explicit completion checks |
+| power_cell | Supplied steam-power layout including boiler and engine; automatically require the new engine to report working |
+| science_cell | Supplied production/research layout with explicit production/technology completion checks |
+| research | Select eligible science research; wait for actual unlock; no trigger grants |
+| launch | Approach, request launch, verify new bridge launch evidence |
+| work_order | Compose bounded guarded operations with explicit measurable checks; no arbitrary Python or Lua |
+
+Cell skills execute model-supplied layouts. They are not a universal automatic belt,
+pipe or electrical router. Placement, reach, inventory and protected-module checks
+remain enforced by the bridge. Power/production observation and graph reads help Qwen
+correct a layout; they do not prove every proposed layout works. Empty fuel/input or
+no observed progress causes a bounded failure, not arbitrary stockpiling.
+
+The live dependency calculator remains available through `material_plan` inspection.
+It accounts for recipe products, inventory, reservations and unlocks. Machines, fluids
+and ambiguous recipes are surfaced rather than treated as handcraftable. Spatial reads
+retain observed entity/network/connection information, with observation ticks and
+bounded storage. This is an observed factory map, not an omniscient world model.
+
+## Persistence and recovery
+
+Ignored local runtime files:
+
+- `controller-state.json`: world identity, last tick, current skill, exact pending ID,
+  node state, bindings, reservations, bounded entity/connection observations and notes.
+- `skills/<id>.json`: full completed/blocked skill records.
+- `controller-events.jsonl`: public lifecycle events, errors, control acknowledgements
+  and model token usage. No model reasoning or API keys.
+- `controller-command.json`: session-scoped control request.
+
+Intent is saved before a mutation. Receipt IDs remain stable across restart and transport
+uncertainty. A missing persisted receipt, world mismatch, backward tick or uncertain
+outcome stops for reconciliation. A same-tick save rollback is not a fully solved
+transaction boundary; always confirm checkpoints before server shutdown. No saves or
+receipts are deleted to hide errors. Known repeated skill failures survive restarts.
+
+## Validation and remaining gates
+
+The test suite runs the real Lua bridge against mocks, the controller against a
+simulated game, and the model client against a local HTTP server. It covers long paths,
+blocked-route recovery, owned-job cancellation, live-state response during slow model
+inference, persisted receipt recovery, production/collection, short transfers, strict
+skill contracts and missing/truncated tool output.
+
+Run the explicit live canary with the standalone controller stopped:
+
+```cmd
+python tools/live_controller_smoke.py
+python tools/live_controller_smoke.py --exercise
+```
+
+The exercise submits only a no-displacement navigation objective and verifies completion;
+it does not reset the world or test factory construction. Existing active work is not
+replaced. `tools/live_smoke.py` provides additional bridge checks.
+
+Actual Qwen inference at the user's endpoint, Steam rendering, live compound skills,
+several map seeds, power/science milestones and full rocket completion remain live
+validation gates. The implementation is executable, but it is not a proven perfect or
+end-to-end rocket player. Compare wall time, tokens per verified milestone, recovery
+rate and idle time using the same initial save and provider settings.
+
+Protocol reference: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+The adapter uses the compatible HTTP contract; it does not require llama.cpp specifically.
+
+## Whole-game knowledge and physical construction checks
+
+The built-in knowledge index spans the full supported rocket objective. Use `playbook`
+inspection and the live `technology_frontier` instead of repeatedly filling the model
+context with the wiki. See [the coverage map](playbooks/whole-game.md) for required
+progression, optional systems and explicit gaps.
+
+Revision 7 adds the `layout` read API. Construction cells automatically preflight live
+prototype geometry and terrain before consuming an item. Steam cells must include a
+complete compatible water/steam chain and predicted pole network to a working electrical
+load. Use a supplied assembler with a valid recipe, or a supplied lab with selected
+research; an idle empty lab cannot demonstrate useful power. Final `power_supply` checks
+require actual steam, generator/load status, energy and matching network IDs for 120 ticks.
+
+`power_supply` check syntax: `{kind:"power_supply",generator:{unit_number:123},consumer:{unit_number:456}}`.
+Cell bindings can replace unit references with `{ref:"cell0"}`. Work orders may verify a
+repaired existing network but cannot bypass layout preflight by issuing raw build actions.
+The current power-cell compiler accepts a new complete steam cell, not arbitrary partial
+reuse of an existing plant. Generic repair operations remain guarded and require evidence.
+
+This is an engineered rejection/verification layer, not an intelligent universal factory
+layout solver. See [API audit and live gates](API_AUDIT.md). Do not call a projected or
+mock-tested factory live-tested.

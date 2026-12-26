@@ -1,0 +1,200 @@
+"""One persistent game loop and one asynchronous Qwen request at a time."""
+import json
+import os
+import queue
+import threading
+import time
+import uuid
+from pathlib import Path
+from ..config import ROOT,write_json
+from ..locking import file_lock
+from ..client import Client
+from ..lifecycle import start
+from .controller import Controller
+from .model import Model
+
+DEFAULTS={'base_url':'http://databrick:8110/v1','model':'qwen4-35b-a3b',
+          'api_key_env':'FACTORIO_LLM_API_KEY','model_timeout':45,'tick_seconds':0.5}
+
+
+def bounded(value,limit=14000):
+    """Bound the entire serialized value, preserving JSON and explicit truncation."""
+    if limit < 64:raise ValueError('Context limit must be at least 64')
+    def size(v):return len(json.dumps(v,ensure_ascii=True))
+    if size(value)<=limit:return value
+    if isinstance(value,dict):
+        out={'_truncated':True}
+        for key,item in value.items():
+            room=limit-size(out)-size(str(key))-8
+            if room<64:break
+            candidate=item if size(item)<=room else bounded(item,room)
+            if size({**out,key:candidate})<=limit:out[key]=candidate
+        return out
+    if isinstance(value,list):
+        out={'items':[],'truncated':True,'total':len(value)}
+        for item in value:
+            if size({**out,'items':out['items']+[item]})>limit:break
+            out['items'].append(item)
+        return out
+    # JSON escaping can expand Unicode/control characters by more than one byte.
+    text=str(value)
+    while size(text)>limit:text=text[:max(0,len(text)//2)]
+    return text
+
+
+class PlannerWorker:
+    def __init__(self,model):self.model=model;self.results=queue.Queue();self.busy=False;self.started=0
+    def request(self,goal,context,token):
+        if self.busy:raise RuntimeError('Model request already in flight')
+        self.busy=True;self.started=time.monotonic()
+        def work():
+            try:self.results.put((token,self.model.decide(goal,context),None))
+            except Exception as exc:self.results.put((token,None,str(exc)))
+        threading.Thread(target=work,daemon=True,name='qwen-planner').start()
+    def poll(self):
+        try:result=self.results.get_nowait();self.busy=False;return result
+        except queue.Empty:return None
+
+
+def load_settings(root,args):
+    path=Path(root)/'agent.local.json';settings={**DEFAULTS,**(json.loads(path.read_text()) if path.exists() else {})}
+    if os.environ.get('FACTORIO_LLM_URL'):settings['base_url']=os.environ['FACTORIO_LLM_URL']
+    for key in ('base_url','model'):
+        if getattr(args,key,None):settings[key]=getattr(args,key)
+    if not .1<=settings['tick_seconds']<=5:raise ValueError('tick_seconds must be 0.1..5')
+    return settings
+
+
+def send_control(command,root=ROOT):
+    root=Path(root);path=root/'runtime/controller-state.json'
+    if not path.exists():raise RuntimeError('No standalone controller state yet')
+    state=json.loads(path.read_text())
+    if command=='status':
+        active=state.get('active')
+        return {'run_id':state.get('run_id'),'heartbeat':state.get('heartbeat'),'paused':state['paused'],
+                'active':{k:active[k] for k in ('id','name','objective','index','status')} if active else None,'events':state['events'][-4:]}
+    if command not in ('pause','resume','stop','cancel'):raise ValueError('Unknown controller command')
+    request={'id':uuid.uuid4().hex,'run_id':state.get('run_id'),'command':command}
+    write_json(root/'runtime/controller-command.json',request)
+    return {'queued':request,'note':'Check control status for acknowledgement; server/production are not killed.'}
+
+
+def apply_control(controller,root):
+    path=Path(root)/'runtime/controller-command.json'
+    if not path.exists():return False
+    request=json.loads(path.read_text());state=controller.state
+    if request['id']==state.get('control_ack'):return False
+    state['control_ack']=request['id']
+    if request.get('run_id')!=state['run_id']:controller.save();return False
+    command=request['command']
+    if command in ('pause','stop','cancel'):controller.pause('User '+command)
+    if command=='cancel' and state['active']:controller.finish('cancelled','User cancelled skill')
+    if command=='resume':controller.resume()
+    controller.event('control_ack',command=command,id=request['id']);controller.save()
+    return command=='stop'
+
+
+def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None):
+    root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
+    controller.state['run_id']=uuid.uuid4().hex;controller.save()
+    while not (stop_event and stop_event.is_set()):
+        began=time.monotonic()
+        if apply_control(controller,root):break
+        controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
+        active=controller.state['active']
+        if controller.state['paused']:proposal=None
+        ready=worker.poll()
+        if ready:
+            token,result,error=ready
+            if controller.state['paused']:
+                controller.event('decision_discarded',reason='paused')
+            elif error:
+                errors+=1;last_query={'model_error':error};controller.event('model_error',error=error)
+                if errors>=3:controller.pause('Three model failures; check endpoint and use control resume')
+            else:
+                decision,usage=result
+                controller.event('model_decision',kind=decision['kind'],name=decision['name'],usage=usage)
+                # A planned successor based on a failed/cancelled skill cannot start.
+                source=token.get('active')
+                prior=next((h for h in reversed(controller.state['history']) if h['id']==source),None)
+                valid=not source or (active and active['id']==source) or (prior and prior['status']=='completed')
+                if not valid:
+                    last_query={'replan':'Previous skill failed or was cancelled; use current evidence'};proposal=None
+                else:
+                    try:
+                        if decision['kind']=='inspect':
+                            reads+=1
+                            if reads>8:raise ValueError('Inspection budget exhausted: select a skill from known prerequisites or a specific blocker')
+                            last_query={'inspection':decision['name'],'result':bounded(controller.inspect(decision['name'],decision['arguments']))}
+                        elif decision['kind']=='note':
+                            reads+=1
+                            if reads>8:raise ValueError('No execution after eight decisions; controller paused for diagnosis')
+                            if len(json.dumps(decision['arguments']))>2000:raise ValueError('Keep notes under 2 KB')
+                            if len(controller.state['notes'])>=12 and decision['name'] not in controller.state['notes']:
+                                controller.state['notes'].pop(next(iter(controller.state['notes'])))
+                            controller.state['notes'][decision['name']]=decision['arguments'];last_query={'note_saved':decision['name']}
+                        else:
+                            from .skills import compile_skill
+                            compile_skill(decision['name'],decision['arguments'])
+                            proposal=(decision,source);reads=0
+                        if decision['public_status']:controller.public(decision['public_status'])
+                    except Exception as exc:
+                        last_query={'decision_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
+                        if reads>9 or errors>=3:controller.pause('Repeated invalid decisions or inspection without execution')
+        active=controller.state['active']
+        if proposal and not active and not controller.state['paused']:
+            decision,source=proposal;proposal=None
+            prior=next((h for h in reversed(controller.state['history']) if h['id']==source),None)
+            if source and (not prior or prior['status']!='completed'):
+                last_query={'replan':'Successor invalidated by failed/cancelled skill'}
+            else:
+                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0
+                except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
+                if errors>=3:controller.pause('Repeated skill submission failure')
+        active=controller.state['active']
+        if not controller.state['paused'] and not worker.busy and not proposal:
+            # Preplan one successor while the current skill runs its final nodes.
+            near_end=active and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
+            if not active or near_end:
+                context=bounded(controller.context(),22000);context['last_query']=last_query
+                worker.request(goal,context,{'active':active['id'] if active else None})
+                if active:prefetched=active['id']
+        if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:
+            controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
+        if max_cycles and cycles>=max_cycles:break
+        delay=max(0,settings['tick_seconds']-(time.monotonic()-began))
+        if stop_event:stop_event.wait(delay)
+        else:time.sleep(delay)
+    return {'status':'stopped','world_id':controller.state['world_id']}
+
+
+def run(args,root=ROOT):
+    root=Path(root);settings=load_settings(root,args)
+    model=Model(settings['base_url'],settings['model'],settings['api_key_env'],settings['model_timeout'])
+    # Endpoint/tool-format canary before launching the game or modifying controller state.
+    probe=model.probe()
+    if args.check:
+        decision,usage=model.decide('Connection test only. Return a note named connection with arguments {"ok":true}. Do not request a skill.',{'connection_test':True})
+        if decision['kind']!='note':raise RuntimeError('Model canary did not honor read-only test')
+        return {**probe,'structured_decision':'passed','usage':usage}
+    goal_path=Path(args.goal)
+    if not goal_path.is_absolute():goal_path=root/goal_path
+    goal=goal_path.read_text(encoding='utf-8')
+    if not 1<=len(goal)<=8000:raise ValueError('Goal must be 1..8000 characters; keep procedures in skills')
+    with file_lock(root/'runtime/controller.guard'):
+        if not args.attach:start(root,watch=not args.no_watch,controller=True)
+        client=Client(root,controller=True)
+        def emit(event):print(json.dumps(event,ensure_ascii=False),flush=True)
+        controller=Controller(client,root,emit)
+        controller.resume()  # Explicit play invocation resumes preserved intent.
+        try:
+            return loop(controller,model,goal,settings,root)
+        except KeyboardInterrupt:
+            return {'status':'stopped','reason':'Ctrl+C'}
+        finally:
+            # Only jobs associated with this controller are automatically cancelled.
+            try:controller.pause('Controller exiting')
+            except Exception as exc:controller.event('stop_warning',error=str(exc))
+            try:
+                controller.checkpoint();controller.event('checkpoint_requested',note='Asynchronous; verify server log before shutdown')
+            except Exception as exc:controller.event('checkpoint_failed',error=str(exc))
