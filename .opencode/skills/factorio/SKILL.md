@@ -5,13 +5,27 @@ description: Start Steam Factorio, control the runner character, observe product
 
 # Startup
 
-Call ensure_world_running(open_steam=true) once. This performs Steam discovery and world
-startup automatically. Attach never resets a save. If Steam is already open in an ordinary
-single-player game, that process cannot receive new startup flags: close that client and
-call `python runner.py watch` after the runner server is ready. Do not terminate unrelated processes.
-Read hello, observe and recall before acting. RCON belongs to the local server, not the
-Steam render window. The AI controls its own character. The human can join the player force
-and watch the character at the coordinates returned by observe.
+First try `python runner.py attach`. Reuse a healthy existing world. If needed,
+start it using ensure_world_running(open_steam=false) or `python runner.py start`,
+then wait for readiness. Never delete a startup lock merely because another invocation
+encounters it; the owner may still be running.
+
+**Explicitly run `python runner.py watch` after readiness.** The user confirmed this
+command opens the game successfully. Visible Steam viewing is required for this goal.
+If already connected to the correct world, reuse the viewer. Do not open Steam every turn.
+A launch request and RCON access do not establish that the viewer joined: inspect the
+current server log for a join and subsequent disconnects. Diagnose viewer failures while
+preserving the existing world. Do not claim visual confirmation from an API response.
+
+Read hello, observe and recall before acting. After reconciling outstanding jobs, survey
+a safe nearby destination and walk approximately 3–6 tiles using a stable action ID.
+Poll job completion and compare before/after coordinates. Confirm real displacement,
+not a same-position path or merely an accepted request. Continue normal mining/building
+after this check. No teleport or save reset is permitted.
+
+The AI has its own character, separate from the human's character and camera. Report its
+coordinates so the user can find it. Automatic camera-follow is not implemented; do not
+claim otherwise. Steam's render window connects to the local server, not the RCON port.
 
 # CLI fallback (no package installation required)
 
@@ -19,7 +33,8 @@ If MCP tools are not registered, use OpenCode's shell tool. The standard-library
 has the same bridge and guards and can run the entire goal without installing MCP:
 
 ```sh
-python runner.py start --watch
+python runner.py start
+python runner.py watch
 python runner.py call observe
 python runner.py call scan --args '{"radius":16,"name":"iron-ore"}'
 python runner.py call walk --args '{"position":{"x":4,"y":2}}' --id survey-001
