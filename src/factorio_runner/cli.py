@@ -25,13 +25,14 @@ def main():
     init=sub.add_parser('init');init.add_argument('--binary')
     sub.add_parser('setup')
     s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
-    for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor']:
+    for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor','brief']:
         sub.add_parser(name)
     for name in ['follow','unfollow']:
         camera=sub.add_parser(name);camera.add_argument('--player')
         if name=='follow':camera.add_argument('--zoom',type=float,help='Camera zoom 0.25..4; higher is closer; omitted preserves saved zoom')
     sub.add_parser('recall')
-    m=sub.add_parser('remember');m.add_argument('key');m.add_argument('--value',required=True)
+    m=sub.add_parser('remember');m.add_argument('key')
+    values=m.add_mutually_exclusive_group(required=True);values.add_argument('--value');values.add_argument('--value-file')
     for command in ['call','step']:
         c=sub.add_parser(command);c.add_argument('operation');c.add_argument('--args',default='{}');c.add_argument('--args-file');c.add_argument('--id')
     args=p.parse_args()
@@ -50,10 +51,13 @@ def main():
             out=set_follow(player=args.player,follow=args.command=='follow',zoom=getattr(args,'zoom',None))
         elif args.command=='attach':out=Client().request('hello')
         elif args.command=='observe':out=Client().request('observe')
+        elif args.command=='brief':
+            from .briefing import briefing
+            out=briefing()
         elif args.command in ('recall','remember'):
             from .memory import Memory
             h=Client().request('hello');memory=Memory(ROOT)
-            out=memory.get(h['world_id']) if args.command=='recall' else memory.put(h['world_id'],args.key,json.loads(args.value))
+            out=memory.get(h['world_id']) if args.command=='recall' else memory.put(h['world_id'],args.key,json.loads(Path(args.value_file).read_text(encoding='utf-8') if args.value_file else args.value))
         elif args.command in ('call','step'):
             values=json.loads(Path(args.args_file).read_text(encoding='utf-8') if args.args_file else args.args)
             if args.command=='step':

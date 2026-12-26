@@ -1,3 +1,28 @@
+## Factorio operating layer (bridge revision 4)
+
+This update addresses unproductive investigation loops, not just individual errors.
+Start with [the game index](docs/GAME_INDEX.md) and [the harness architecture](docs/HARNESS_ARCHITECTURE.md).
+
+- `python runner.py brief` / MCP `game_brief`: live state, known machine blockers,
+  stall advice and compact work-order/deferred-issue memory together.
+- Technology reads include the live trigger and missing prerequisites. Queueing a trigger
+  technology returns an explicit explanation instead of a generic rejected-research error.
+- Observe surfaces blockers such as a lab with no_power. Power is a science prerequisite,
+  not an assumed explanation for an uncredited craft-item trigger.
+- Step waits for crafting as well as walking/mining, reports pending/partial batches,
+  and never resubmits a timed-out job. Memory JSON supports `--value-file` on Windows.
+- The index routes the agent to focused production, power/research and recovery playbooks.
+  The goal preserves investigation budgets/deferred hypotheses through compaction.
+
+The stall detector is advisory and only runs on observations. It cannot interrupt model
+reasoning or count OpenCode source/web calls. A real host-level supervisor, deterministic
+multi-action work orders and a live-game regression suite remain explicit next layers.
+No 100x/1000x speedup or complete autonomous rocket run is claimed.
+
+Validation: 77 local Python/Lua tests passed; compilation and MCP listing of 11 tools passed.
+Upgrade requires the usual checkpoint-confirmed server restart to load bridge revision 4.
+Stop/start the goal to load its edited prompt; keep the existing world and runtime files.
+
 ## Adjustable follower zoom (bridge revision 3)
 
 After loading revision 3, change the live camera without restarting again:

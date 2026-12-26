@@ -3,6 +3,13 @@ name: factorio
 description: Start Steam Factorio, control the runner character, observe production, and persist safe factory plans.
 ---
 
+# Game knowledge
+
+Use docs/GAME_INDEX.md to select a focused playbook. `game_brief` / `python runner.py brief`
+combines version-checked live state, known machine blockers, stall advice and compact intent.
+Technology returns research_mode, trigger and missing_prerequisites; use these before web
+search. A no_power lab blocks science work, not necessarily a craft-item trigger.
+
 # Startup
 
 Run `python runner.py start`, then explicitly `python runner.py watch` once per session.
@@ -41,7 +48,7 @@ For reliable Windows arguments, write JSON to `runtime/action.json` and use
 This avoids shell-specific JSON quoting; `call` also accepts `--args-file`. On Windows `py -3` is an alternative if `python` is
 unavailable. If both are absent, report the missing Python prerequisite. Do not keep
 retrying the same missing command. `python runner.py call` accepts every read/action
-listed below. CLI action IDs must be supplied with --id. For arithmetic use Python,
+listed below. CLI action IDs must be supplied with --id. Memory JSON can use `remember KEY --value-file PATH`. For arithmetic use Python,
 with observed recipes; persist plans through remember. No external scheduler is needed.
 
 # Reads
@@ -72,9 +79,8 @@ No pixel vision is needed. render_map writes a schematic; structured reads work 
 # Actions
 
 Prefer game_step(operation, arguments, action_id), or CLI `step`, to submit once and
-wait up to 40 seconds for walk/mine, returning job plus observation. Check returned
-status; a deadline leaves the job running and does not cancel it. Craft only queues
-work: wait for inventory/queue evidence. game_action is available for nonblocking use. IDs must be stable and unique per intent,
+wait up to 40 seconds for walk/mine/craft, returning job plus observation. Check returned
+status; a deadline leaves the job running and does not cancel it. Check craft_pending and receipt.partial before dependent crafts. game_action is available for nonblocking use. IDs must be stable and unique per intent,
 e.g. `iron-cell-01/furnace/build`. Record intended IDs/args with remember before issuing them.
 An error may occur after partial change; inspect state instead of blindly using a new ID.
 

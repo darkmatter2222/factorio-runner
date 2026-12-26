@@ -19,6 +19,12 @@ def serve():
         return start(ROOT,watch=open_steam)
 
     @mcp.tool()
+    def game_brief() -> dict:
+        """Preferred resumption read: version-checked live state, machine blockers, stall advisory and compact work-order/deferred-issue memory. Never treats saved intent as completion evidence."""
+        from .briefing import briefing
+        return briefing()
+
+    @mcp.tool()
     def game_read(operation: str = 'observe', arguments: dict | None = None) -> dict:
         """Read live game: hello, observe, scan, inspect, recipes, technology, job, modules, evidence, action_status, placement, resources, viewers. Read the Factorio skill for argument shapes. Results are authoritative only at their returned tick."""
         if operation not in READS:raise ValueError('Read operation required')
@@ -32,7 +38,7 @@ def serve():
 
     @mcp.tool()
     def game_step(operation: str, arguments: dict, action_id: str) -> dict:
-        """Preferred gameplay action. Submit once, wait up to 40 seconds for walk/mine, return receipt, job and observation together. Running after timeout means keep polling, never resubmit under a new ID. Craft remains queued."""
+        """Preferred gameplay action. Submit once, wait up to 40 seconds for walk/mine/craft, return receipt, job and observation together. Running after timeout means keep polling, never resubmit under a new ID. Check craft_pending and partial: a queued craft is not a completed batch."""
         from .steps import step
         return step(operation, arguments, action_id)
 

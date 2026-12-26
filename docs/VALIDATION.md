@@ -4,15 +4,19 @@ Implementation session: 2026-12-26.
 
 ## Executed in this development environment
 
-- Python standard-library test suite: **64 tests passed**, no skips with Lua test dependency installed.
+- Python standard-library test suite: **77 tests passed**, no skips with Lua test dependency installed.
 - Real Lua bridge parsed and executed in a Lua VM with mocked Factorio objects.
 - RCON socket tests used actual local TCP sockets and fragmented/multipart byte streams.
-- MCP stdio server started, initialized, and listed all ten tools through the MCP client.
+- MCP stdio server started, initialized, and listed all eleven tools through the MCP client.
 - Calling an observation tool without installation/configuration returned a tool error.
 - Python modules compiled successfully.
 
 These tests establish code behavior under the tested conditions. They do not establish
 that the Factorio engine accepts every call, that Steam joins, or that an LLM can finish a rocket.
+
+Revision 4 adds mocked trigger/science distinction, no-power diagnosis, partial/queued
+craft handling, compact world-scoped briefing and advisory stall detection. These checks
+do not establish OpenCode interruption behavior or a live-game speedup.
 
 ## Coverage
 

@@ -1,7 +1,10 @@
 # Factorio Runner operating contract
 
 The user's normal entry point is `/goal forever goal.md` in this repository.
-Read the goal and `.opencode/skills/factorio/SKILL.md`, then use the existing tools.
+Read the goal, `.opencode/skills/factorio/SKILL.md` and `docs/GAME_INDEX.md`, then use the existing tools.
+During gameplay load the relevant playbook instead of rereading implementation source.
+Use brief and a single compact work-order; preserve deferred hypotheses and retry budgets
+through compaction. Investigation is bounded; known independent prerequisites take priority.
 One-time dependency/plugin setup is documented in README.md. Do not create another scheduler.
 
 ## Authority and scope

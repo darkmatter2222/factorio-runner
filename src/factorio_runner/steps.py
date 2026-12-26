@@ -20,5 +20,10 @@ def step(operation, arguments, action_id, timeout=40, client=None):
             break
         time.sleep(.25)
     observation = client.request('observe')
+    while operation == 'craft' and observation.get('character', {}).get('crafting_queue'):
+        if time.monotonic() >= deadline:break
+        time.sleep(.25)
+        observation = client.request('observe')
     return {'action_id':action_id, 'receipt':receipt, 'job':job, 'observation':observation,
+            'craft_pending':bool(observation.get('character', {}).get('crafting_queue')),
             'note':'Receipt confirms submission. Check job status and inventory; timeout does not cancel or repeat the action.'}

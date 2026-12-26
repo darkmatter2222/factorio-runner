@@ -24,7 +24,7 @@ class BridgeTests(unittest.TestCase):
         l.globals().json_decode=lambda s:l.table_from(json.loads(s),recursive=True)
         l.execute('''
         helpers={table_to_json=json_encode,json_to_table=json_decode}
-        defines={direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4}}
+        defines={entity_status={no_power=1,no_fuel=2,working=3},direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4}}
         events={};remote={add_interface=function(name, methods) api=methods end}
         script={active_mods={base='2.0.72',['factorio-runner']='0.1.0'},on_event=function(id,fn) events[id]=fn end}
         inv={valid=true,get_contents=function() return {{name='iron-plate',count=8}} end}
@@ -47,7 +47,7 @@ class BridgeTests(unittest.TestCase):
           prototype={collision_box={},collision_mask={}},update_selected_entity=function() end}
         prototypes={item={['stone-furnace']={place_result={name='stone-furnace',collision_box={left_top={x=-.9,y=-.9},right_bottom={x=.9,y=.9}}}}}}
         storage={runner={world_id='world-1234567890123456',character=char,modules={},owned={},receipts={},launches={}}}
-        game={connected_players={},tick=100,server_save=function() saved=true end}
+        game={get_entity_by_unit_number=function(id) if id==20 then return entity end end,connected_players={},tick=100,server_save=function() saved=true end}
         ''')
         l.execute((ROOT/'bridge/factorio-runner/control.lua').read_text())
         self.g=l.globals()
@@ -273,5 +273,36 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(reply['ok'],reply)
         self.assertEqual(reply['result']['moved'],3)
         self.assertEqual(self.g.removed-self.g.refunded,3)
+
+    def test_observe_surfaces_unpowered_lab_as_separate_dependency(self):
+        self.lua.execute("entity.type='lab';entity.name='lab';entity.status=1;storage.runner.owned[20]=true")
+        diagnostics=self.call('observe')['result']['diagnostics']
+        self.assertEqual(diagnostics['blockers'][0]['status'],'no_power')
+        self.assertIn('does not explain',diagnostics['blockers'][0]['next_check'])
+        self.assertEqual(diagnostics['checked'],1)
+
+    def test_live_trigger_and_prerequisites_are_exposed(self):
+        self.lua.execute("""
+        force.technologies={science={researched=false,enabled=true,
+          prerequisites={power={researched=false}},research_unit_ingredients={},
+          research_unit_count=0,research_unit_energy=0,
+          prototype={effects={},research_trigger={type='craft-item',item='lab',count=1}}}}
+        """)
+        reply=self.call('technology',{'name':'science'})['result'][0]
+        self.assertEqual(reply['research_mode'],'trigger')
+        self.assertEqual(reply['trigger']['item'],'lab')
+        self.assertEqual(reply['missing_prerequisites'],['power'])
+        self.lua.execute("force.add_research=function() error('must not queue') end")
+        failure=self.call('research',{'technology':'science'})
+        self.assertFalse(failure['ok'])
+        self.assertIn('Trigger technology cannot be queued',failure['error'])
+        self.assertNotIn('must not queue',failure['error'])
+
+    def test_craft_reports_partial_batch(self):
+        self.lua.execute('char.begin_crafting=function() return 2 end')
+        result=self.call('craft',{'recipe':'gear','count':5})['result']
+        self.assertEqual(result['queued'],2)
+        self.assertEqual(result['requested'],5)
+        self.assertTrue(result['partial'])
 
 if __name__=='__main__':unittest.main()

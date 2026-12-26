@@ -27,10 +27,16 @@ class Client:
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') != 3:
-                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 3. Do not reset the world.')
+            if result.get('bridge_revision') != 4:
+                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 4. Do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
+        if operation == 'observe':
+            from .progress import track_progress
+            # Advisory persistence must never turn a successful read into a failure.
+            try:result['harness']=track_progress(self.root,result)
+            except (OSError, ValueError, RuntimeError) as exc:
+                result['harness']={'warning':'Progress monitor unavailable: '+str(exc)}
         log = self.root / 'runtime/events.jsonl'
         log.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.root/'runtime/events.guard',timeout=10):

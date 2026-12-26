@@ -6,25 +6,35 @@ only continuation loop. Make measured game progress, then choose the next useful
 
 ## Start once, resume intelligently
 
-Read AGENTS.md and the Factorio skill once per fresh context. Run `python runner.py start`,
+Read AGENTS.md, the Factorio skill and docs/GAME_INDEX.md once per fresh context. Run `python runner.py start`,
 then explicitly `python runner.py watch`. This resumes/creates the isolated world and
 confirms a connected spectator following the AI. Never repeat startup on every turn.
-Read observe and recall; reconcile outstanding jobs/receipts before acting. Verify actual
+Read game_brief (CLI: `python runner.py brief`); reconcile outstanding jobs/receipts before acting. Verify actual
 movement with a short useful walk and changed coordinates. A camera connection is not
 proof of rendered video. Keep playing with visible walking, mining and building.
 
 ## Action loop
 
 Choose ONE measurable next objective. Prefer `game_step` (CLI: `python runner.py step`)
-for actions: it waits for bounded walk/mine jobs and returns inventory/position together.
+for actions: it waits for bounded walk/mine/craft jobs and returns inventory/position together.
 Use stable action IDs; persist intended ID/arguments before mutation. On timeout query
 `action_status` and `job`; replay only identical ID/arguments. A running job is not failure.
+
+Keep one compact work-order: objective, next action, expected result, retry budget and
+fallback. Use observe.diagnostics to resolve known prerequisites. Read the relevant index
+playbook instead of tool implementation source. A no_power lab needs electricity; that is
+separate from a craft-item trigger. Read technology.trigger rather than infer its rules.
 
 Normally act within four targeted reads. Query `resources` once for charted patches;
 query recipes by exact name, `query` substring or `product`. Do not conclude a recipe
 is absent from a failed guessed name. Reuse observations until changed or contradicted.
 Do not repeatedly reread source, debate known mechanics, or investigate working tools.
-After three failures, use new evidence to replan or report a specific external blocker.
+After two targeted diagnostic checks without new evidence, defer the hypothesis and act
+on a known independent prerequisite. One initial web search plus one follow-up may resolve
+a specific unknown; use version-matched primary sources and record the decisive test.
+Do not repeat disproven theories after compaction. If harness.stalled is true, switch from
+investigation to a productive work order or report a concrete blocker. This is advisory;
+never generate pointless movement just to clear it.
 
 Bootstrap sustainable fuel, iron, copper and stone; then power, automated science,
 oil, advanced materials and the silo, following live research prerequisites. Keep modest

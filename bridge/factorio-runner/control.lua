@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 3
+local REVISION = 4
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true}
 local function state()
@@ -206,6 +206,37 @@ handlers.unfollow=function(a)
   p.set_controller{type=defines.controllers.spectator};return viewer_status()
 end
 handlers.hello=function() return hello() end
+local function machine_blockers()
+  local ids={};for id,_ in pairs(state().owned) do ids[#ids+1]=id end
+  -- Recent construction first, bounded independently of factory size.
+  table.sort(ids,function(a,b) return a>b end)
+  local out={};local warnings={}
+  local hints={
+    no_power='Connect a working electric supply; inspect poles and generation.',
+    low_power='Check generation capacity and electric connections.',
+    no_fuel='Supply compatible fuel.',
+    no_ingredients='Supply the recipe ingredients; inspect named inventories.',
+    full_output='Clear or route output before adding more input.',
+    not_connected_to_electric_network='Connect this machine to the electric network.'}
+  for i=1,math.min(#ids,128) do
+    local ok,err=pcall(function()
+      local e=game.get_entity_by_unit_number(ids[i])
+      if not e or not e.valid then return end
+      local label=nil
+      for name,code in pairs(defines.entity_status) do if e.status==code then label=name;break end end
+      if hints[label] then
+        local ref=reference(e);ref.status=label;ref.next_check=hints[label]
+        if e.type=='lab' and label=='no_power' then
+          ref.next_check='Build/connect electric power before expecting lab science research. This does not explain a separate craft-item technology trigger.'
+        end
+        out[#out+1]=ref
+      end
+    end)
+    if not ok then warnings[#warnings+1]={unit_number=ids[i],error=tostring(err)} end
+  end
+  return {blockers=out,checked=math.min(#ids,128),total_owned=#ids,truncated=#ids>128,warnings=warnings,
+    note='Known machine statuses, not a complete dependency diagnosis. Idle unused machines may be intentional. Inspect the machine needed for your current milestone.'}
+end
 handlers.observe=function()
   local c=actor();local s=state()
   local tech=c.force.current_research
@@ -213,7 +244,7 @@ handlers.observe=function()
     unit_number=c.unit_number,inventory=inventory(c.get_main_inventory()),crafting_queue=c.crafting_queue},
     research=tech and tech.name or nil,research_progress=c.force.research_progress,
     job=s.job and {kind=s.job.kind,status=s.job.status,deadline=s.job.deadline,reason=s.job.reason} or nil,launch_count=#s.launches,modules=s.modules,
-    production=c.force.get_item_production_statistics(c.surface).input_counts}
+    production=c.force.get_item_production_statistics(c.surface).input_counts,diagnostics=machine_blockers()}
 end
 handlers.scan=function(a)
   local c=actor();local center=pos(a.center or c.position)
@@ -300,10 +331,16 @@ handlers.technology=function(a)
   local out={}
   for name,t in pairs(actor().force.technologies) do
     if not a.name or a.name==name then
-      local prereqs={};for k,_ in pairs(t.prerequisites) do prereqs[#prereqs+1]=k end
+      local prereqs={};local missing={}
+      for k,prereq in pairs(t.prerequisites) do
+        prereqs[#prereqs+1]=k;if not prereq.researched then missing[#missing+1]=k end
+      end
+      table.sort(missing)
+      local trigger=t.prototype.research_trigger
       table.sort(prereqs)
       out[#out+1]={name=name,researched=t.researched,enabled=t.enabled,prerequisites=prereqs,
-        ingredients=t.research_unit_ingredients,count=t.research_unit_count,energy=t.research_unit_energy,effects=t.prototype.effects}
+        ingredients=t.research_unit_ingredients,count=t.research_unit_count,energy=t.research_unit_energy,effects=t.prototype.effects,
+        research_mode=trigger and 'trigger' or 'science',trigger=trigger,missing_prerequisites=missing}
     end
   end
   table.sort(out,function(x,y) return x.name<y.name end)
@@ -336,7 +373,7 @@ handlers.craft=function(a)
   assert(r and r.enabled,'Recipe unavailable')
   local n=c.begin_crafting{recipe=a.recipe,count=integer(a.count or 1,1,1000)}
   assert(n>0,'Crafting could not start; inspect inventory/recipe')
-  return {queued=n,tick=game.tick}
+  return {queued=n,requested=a.count or 1,partial=n<(a.count or 1),tick=game.tick}
 end
 local function build_spec(a)
   local c=actor();local p=pos(a.position)
@@ -415,6 +452,8 @@ end
 handlers.research=function(a)
   local f=actor().force;local t=f.technologies[a.technology]
   assert(t and t.enabled and not t.researched,'Technology unavailable or already researched')
+  local trigger=t.prototype.research_trigger
+  assert(not trigger,'Trigger technology cannot be queued. Read technology.trigger and perform its required action; do not retry research. Trigger: '..helpers.table_to_json(trigger or {}))
   for _,p in pairs(t.prerequisites) do assert(p.researched,'Prerequisite missing: '..p.name) end
   assert(f.add_research(a.technology),'Research queue rejected technology')
   return {technology=a.technology,tick=game.tick}
