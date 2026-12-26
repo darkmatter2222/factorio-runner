@@ -17,7 +17,8 @@ def prepare_verified(root=ROOT):
       'checks':[{'id':'live-rocket-launch','type':'script','runtime':sys.executable,
       'path':'tools/verify_rocket.py','timeoutMs':15000,
       'pin':['src/factorio_runner/rcon.py','src/factorio_runner/__init__.py','goals/binding.json',
-             'runner.local.json','bridge/factorio-runner/control.lua','bridge/factorio-runner/info.json',
+             'runner.local.json','bridge/factorio-runner/control.lua','bridge/factorio-runner/data.lua','bridge/factorio-runner/info.json',
+             'runtime/mods/factorio-runner_0.1.0/data.lua',
              'runtime/mods/factorio-runner_0.1.0/control.lua','runtime/mods/factorio-runner_0.1.0/info.json']}]}
     target.write_text('# Launch a rocket\n\nRead AGENTS.md and .opencode/skills/factorio/SKILL.md.\n'
         'Attach to the already running bound world; use ordinary resources and research.\n'

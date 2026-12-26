@@ -60,20 +60,61 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(reply['ok']);self.assertIn('Unknown mine argument',reply['error'])
         self.assertTrue(self.call('action_status',{'id':'test'})['result']['unknown'])
 
-    def test_hud_merges_status_and_rate_limits_chat(self):
+    def make_hud(self):
         self.lua.execute("""
-        panel={};panel.add=function(spec)
-          panel.runner_status={add=function(spec) panel.runner_status.details={style={}};return panel.runner_status.details end}
-          return panel.runner_status
+        data={raw={font={default={size=14},['heading-1']={size=18}}}}
+        function data:extend(items)
+          for _,font in ipairs(items) do self.raw.font[font.name]=font end
         end
-        chats=0;viewer={gui={screen=panel},game_view_settings={},print=function() chats=chats+1 end}
+        local function widget(spec)
+          spec.style={}
+          spec.add=function(child)
+            spec[child.name]=widget(child)
+            return spec[child.name]
+          end
+          return spec
+        end
+        panel=widget({})
+        chats=0;viewer={gui={screen=panel},game_view_settings={},print=function() chats=chats+1 end,
+          display_scale=1,display_resolution={width=3840,height=2160}}
         game.connected_players={viewer}
         """)
+        self.lua.execute((ROOT/'bridge/factorio-runner/data.lua').read_text())
+
+    def test_hud_upgrades_saved_panel_and_tracks_display_scale(self):
+        self.make_hud()
+        self.lua.execute("""
+        panel.runner_status={details={},destroy=function() removed=true;panel.runner_status=nil end}
+        """)
+        result=self.call('announce',{'objective':'Gathering iron ore to smelt for lab construction'},'hud-1')
+        self.assertNotIn('hud_error',result['result'])
+        self.assertTrue(self.g.removed)
+        frame=self.g.panel.runner_status
+        pane=frame.runner_body
+        fonts=self.g.data.raw.font
+        self.assertEqual(fonts[frame.runner_title.style.font].size,54)
+        self.assertEqual(fonts[pane.details.style.font].size,42)
+        self.assertFalse(pane.details.style.single_line)
+        self.assertEqual(pane.details.style.maximal_width,1260)
+        self.assertEqual(pane.vertical_scroll_policy,'auto')
+        self.lua.execute("""
+        panel.runner_status.location={x=42,y=96}
+        viewer.display_resolution={width=1920,height=1080};viewer.display_scale=1.5
+        """)
+        result=self.call('announce',{'action':'Smelting'},'hud-2')
+        self.assertNotIn('hud_error',result['result'])
+        self.assertLess(pane.style.maximal_width,640)
+        self.assertLess(pane.style.maximal_height,720)
+        self.assertEqual(self.g.panel.runner_status.location.x,42)
+        self.assertIn('Smelting',pane.details.caption)
+
+    def test_hud_merges_status_and_rate_limits_chat(self):
+        self.make_hud()
         a=self.call('announce',{'objective':'Build power','action':'Supply coal','chat':True},'public-1')
         self.assertTrue(a['ok'],a);self.assertNotIn('hud_error',a['result'])
         self.lua.execute('game.tick=200')
         self.call('announce',{'action':'Walking','chat':True},'public-2')
-        self.assertIn('Build power',self.g.panel.runner_status.details.caption)
+        self.assertIn('Build power',self.g.panel.runner_status.runner_body.details.caption)
         self.assertEqual(self.g.chats,1)
         self.lua.execute('game.tick=400')
         self.call('announce',{'action':'Arrived','chat':True},'public-3')

@@ -25,8 +25,10 @@ Readable logs are saved in `runtime/player.log`; model schema diagnostics are in
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Do not delete runtime or saves. Bridge revision 8 is required; older running servers
-need a checkpoint-confirmed restart. Revision 7 adds read-only layout geometry; stop and checkpoint the old session before upgrading.
+Do not delete runtime or saves. Bridge 9 triples the Factorio AI title and detail fonts.
+Drag the title to move the panel. Bridge 8 still supports play with the older overlay.
+To upgrade, stop the player with Ctrl+C, close the viewer, pull main, run
+`python runner.py restart` and launch `play.cmd`.
 
 See [standalone setup, skills, recovery and validation](docs/STANDALONE_PLAYER.md).
 The implementation has automated regression coverage; live Qwen/Steam timing, power,

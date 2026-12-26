@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 8
+local REVISION = 9
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -200,18 +200,43 @@ local function update_hud(p)
   local s=state();local c=actor()
   local root=p.gui.screen
   local frame=root.runner_status
+  -- Existing saves may already contain the revision 8 frame with a small caption.
+  if frame and not frame.runner_body then
+    frame.destroy()
+    frame=nil
+  end
   if not frame then
-    frame=root.add{type='frame',name='runner_status',caption='Factorio AI',direction='vertical'}
+    frame=root.add{type='frame',name='runner_status',direction='vertical'}
     frame.location={x=16,y=64}
-    local label=frame.add{type='label',name='details',caption=''}
-    label.style.single_line=false;label.style.maximal_width=420
+    frame.style.padding=16
+    local title=frame.add{type='label',name='runner_title',caption='Factorio AI'}
+    title.style.font='runner-hud-title'
+    title.style.font_color={r=1,g=0.88,b=0.69}
+    title.drag_target=frame
+    local pane=frame.add{type='scroll-pane',name='runner_body',
+      horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
+    local label=pane.add{type='label',name='details',caption=''}
+    label.style.font='runner-hud-body'
+    label.style.single_line=false
+  end
+  -- Style dimensions use logical pixels. Reserve space for padding and a scrollbar.
+  local scale=p.display_scale
+  local screen=p.display_resolution
+  local pane=frame.runner_body
+  local width=math.min(1260,math.max(320,math.floor(screen.width/scale*0.48)-88))
+  pane.details.style.maximal_width=width
+  pane.style.maximal_width=width+36
+  pane.style.maximal_height=math.max(100,math.floor((screen.height-80)/scale)-128)
+  local function message(value, fallback)
+    if not value or value=='' then return fallback end
+    return value
   end
   local n=s.narration or {}
   local job=s.job
-  frame.details.caption='Objective: '..(n.objective or 'Preparing the next work order')..
-    '\nAction: '..(n.action or 'Observing the factory')..
-    '\nBlocker: '..(n.blocker or 'None reported')..
-    '\nOutcome: '..(n.outcome or 'Awaiting live evidence')..
+  pane.details.caption='Objective: '..message(n.objective,'Preparing the next work order')..
+    '\nAction: '..message(n.action,'Observing the factory')..
+    '\nBlocker: '..message(n.blocker,'None reported')..
+    '\nOutcome: '..message(n.outcome,'Awaiting live evidence')..
     '\nCharacter: '..string.format('%.1f, %.1f',c.position.x,c.position.y)..
     '\nJob: '..(job and (job.kind..' / '..job.status) or 'idle')..
     '\nResearch: '..(c.force.current_research and c.force.current_research.name or 'none selected')

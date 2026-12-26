@@ -8,9 +8,15 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. If the running bridge predates revision 8,
-checkpoint, confirm the save completed, and stop this repository's server/viewer first.
-This release updates the bridge to revision 8; a running older server must be restarted.
+runner.local.json and runtime directory. Bridge 9 enlarges the follower HUD title and details to
+three times the original font sizes. Drag the Factorio AI title to reposition it.
+Long messages wrap, and the panel scrolls when its contents exceed the available height.
+Camera zoom is independent of this change.
+
+Bridge 8 can still run the player with the old panel. To load the larger panel,
+stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
+run `python runner.py restart` once before running `play.cmd`. This checkpoints
+the repo server and loads the new mod files for both the server and viewer.
 
 ```cmd
 git pull --ff-only origin main
@@ -338,4 +344,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. The bridge remains revision 8; the server and viewer can stay open.
+`play.cmd` again. That fix alone works on revision 8. The larger HUD requires the bridge 9 restart above.
