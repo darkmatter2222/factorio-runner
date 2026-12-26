@@ -111,6 +111,13 @@ local function hello()
     capabilities={'observe','scan','inspect','placement','walk','mine','craft','build','transfer','set_recipe',
       'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status'}}
 end
+local function recipe_categories(recipe)
+  -- 2.1 removed category/additional_categories in favor of categories.
+  if script.active_mods.base:match('^2%.1%.') then return recipe.categories end
+  local result={recipe.category}
+  for _,category in ipairs(recipe.additional_categories or {}) do result[#result+1]=category end
+  return result
+end
 local handlers={}
 handlers.hello=function() return hello() end
 handlers.observe=function()
@@ -165,7 +172,7 @@ handlers.recipes=function(a)
   local c=actor();local out={}
   for name,r in pairs(c.force.recipes) do
     if (not a.name or a.name==name) and (not a.enabled_only or r.enabled) then
-      out[#out+1]={name=name,enabled=r.enabled,category=r.category,energy=r.energy,
+      out[#out+1]={name=name,enabled=r.enabled,categories=recipe_categories(r),energy=r.energy,
         ingredients=r.ingredients,products=r.products}
     end
   end
