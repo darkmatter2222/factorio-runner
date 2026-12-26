@@ -180,3 +180,35 @@ reuse of an existing plant. Generic repair operations remain guarded and require
 This is an engineered rejection/verification layer, not an intelligent universal factory
 layout solver. See [API audit and live gates](API_AUDIT.md). Do not call a projected or
 mock-tested factory live-tested.
+
+## Console and model diagnostics
+
+`play.cmd` now prints readable timestamped startup, model request/response, execution,
+retry and pause events. Every ten seconds it reports whether the controller is planning,
+executing, waiting to retry or paused, plus character position and current skill/node.
+Model requests include correlation IDs, input character count, timeout and response timing;
+action events include stable receipt IDs. Use `play.cmd --json-logs` for JSON console events.
+
+Local files (ignored by Git):
+
+- `runtime/player.log`: readable combined startup/model/controller log.
+- `runtime/player.jsonl`: structured version with UTC timestamps.
+- `runtime/last-model-error.json`: latest response-shape failure, field types, missing
+  fields, validation errors, request ID and the expected decision example.
+
+The two player logs rotate at 5 MB each with three backups. Existing controller events
+and skill archives remain available. These diagnostics exclude raw model transcripts,
+reasoning fields, arbitrary unexpected-field values, HTTP error bodies and API keys.
+Endpoint user-info/query/fragment are removed before logging.
+
+An invalid decision now receives specific schema feedback before retrying after 2 seconds,
+then 4 seconds. Three consecutive model failures pause gameplay. Successful model output
+resets the model-failure count; a user resume resets the failure/inspection budgets.
+No action kind or game arguments are guessed. Missing public narration becomes an empty
+string; backend object-form tool arguments and JSON-string nested argument objects are
+normalized without changing the requested action. Ambiguous/malformed commands still fail.
+
+When diagnosing, inspect `runtime/player.log` and `runtime/last-model-error.json`. Correct
+the reported problem, then use `python runner.py control resume`. If the endpoint itself
+is unavailable, the detailed shape file may describe an older failure; use timestamps and
+request IDs. `control status` also reports pause reason and heartbeat age.

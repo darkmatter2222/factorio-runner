@@ -16,6 +16,8 @@ class ModelTests(unittest.TestCase):
                 decision={'kind':'note','name':'connection','arguments':{'ok':True},'public_status':'Connected'}
                 message={'reasoning_content':'private test sentinel','tool_calls':[{'function':{'name':'decide','arguments':json.dumps(decision)}}]}
                 if owner.mode=='missing':message['tool_calls']=[]
+                if owner.mode=='bad_shape':
+                    message['tool_calls'][0]['function']['arguments']=json.dumps({'name':'observe','arguments':[],'private_unknown_field':'DO_NOT_LOG_VALUE'})
                 self.send({'choices':[{'message':message,'finish_reason':'length' if owner.mode=='truncated' else 'tool_calls'}],'usage':{'total_tokens':42}})
             def send(self,obj):
                 raw=json.dumps(obj).encode();self.send_response(200);self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
@@ -43,3 +45,14 @@ class ModelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             result=run(SimpleNamespace(base_url=self.model.base_url,model=self.model.model,check=True),root)
         self.assertEqual(result['structured_decision'],'passed')
+
+    def test_invalid_response_logs_structure_not_transcript(self):
+        events=[];self.model.event_sink=events.append;self.mode='bad_shape'
+        with self.assertRaisesRegex(ValueError,'Missing required fields: kind'):
+            self.model.decide('Play',{})
+        invalid=next(e for e in events if e['event']=='model_invalid')
+        self.assertIn('request_id',invalid);self.assertIn('elapsed_ms',invalid)
+        self.assertEqual(invalid['field_types']['arguments'],'list')
+        serialized=json.dumps(events)
+        self.assertNotIn('private test sentinel',serialized)
+        self.assertNotIn('DO_NOT_LOG_VALUE',serialized)

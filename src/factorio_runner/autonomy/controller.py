@@ -32,7 +32,8 @@ class Controller:
         self.observation=client.request('observe');self.state['min_tick']=self.observation['tick'];self.save()
     def save(self):write_json(self.path,self.state)
     def event(self,kind,**data):
-        event={'event':kind,'tick':self.observation['tick'],'time':time.time(),**data}
+        event={'event':kind,'tick':self.observation['tick'],'time':time.time(),
+               'run_id':self.state.get('run_id'),'world_id':self.state['world_id'],**data}
         self.state['events']=(self.state['events']+[event])[-12:]
         path=self.root/'runtime/controller-events.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('a',encoding='utf-8') as f:f.write(json.dumps(event)+'\n')
@@ -117,9 +118,14 @@ class Controller:
             a['sequence']+=1;p={'id':a['id']+'-'+str(a['sequence']),'operation':operation,'arguments':args};a['pending']=p;self.save()
         elif p['operation']!=operation or p['arguments']!=args:raise RuntimeError('Pending action differs from persisted intent')
         if 'receipt' not in p:
+            self.event('action_started',action_id=p['id'],operation=operation,skill=a['name'],node=a['index']+1)
             p['receipt']=self.client.request(operation,args,p['id']);self.record_entities(p['receipt']);self.save()
             if operation=='craft':self.observation=self.client.request('observe')
         receipt=p['receipt']
+        if not p.get('logged'):
+            self.event('action_acknowledged',action_id=p['id'],operation=operation,
+                       result={k:receipt[k] for k in ('status','moved','queued','partial','committed','already_in_reach') if k in receipt})
+            p['logged']=True
         if operation in ('walk','mine','approach') and not receipt.get('already_in_reach'):
             job=self.client.request('job')
             if job.get('action_id')!=p['id']:raise RuntimeError('Pending job identity changed; no automatic replay under new ID')
@@ -300,12 +306,12 @@ class Controller:
                 self.state['paused']=True  # Outcome unknown: preserve ID and require reconciliation.
             self.finish('blocked',str(exc)[:1000])
     def pause(self,reason='User paused'):
-        self.state['paused']=True;a=self.state['active'];job=self.client.request('job')
+        self.state['paused']=True;self.state['pause_reason']=reason;a=self.state['active'];job=self.client.request('job')
         if a and a.get('pending') and job.get('status')=='running' and job.get('action_id')==a['pending']['id']:
             self.client.request('cancel',{},'controller-cancel-'+uuid.uuid4().hex)
             a.pop('pending',None)
             # Resume navigation/mining from measured state with a new ID; old receipts remain.
         self.event('paused',reason=reason);self.save()
     def resume(self):
-        self.state['paused']=False;self.event('resumed');self.save()
+        self.state['paused']=False;self.state.pop('pause_reason',None);self.event('resumed');self.save()
     def checkpoint(self):return self.client.request('checkpoint',{},'controller-save-'+uuid.uuid4().hex)

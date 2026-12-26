@@ -11,7 +11,8 @@ from ..locking import file_lock
 from ..client import Client
 from ..lifecycle import start
 from .controller import Controller
-from .model import Model
+from .model import Model,DecisionError
+from .diagnostics import RunLog,safe_endpoint
 
 DEFAULTS={'base_url':'http://databrick:8110/v1','model':'qwen4-35b-a3b',
           'api_key_env':'FACTORIO_LLM_API_KEY','model_timeout':45,'tick_seconds':0.5}
@@ -49,7 +50,10 @@ class PlannerWorker:
         self.busy=True;self.started=time.monotonic()
         def work():
             try:self.results.put((token,self.model.decide(goal,context),None))
-            except Exception as exc:self.results.put((token,None,str(exc)))
+            except Exception as exc:
+                detail={'error_type':type(exc).__name__,'message':str(exc)[:1000]}
+                if isinstance(exc,DecisionError):detail.update(exc.diagnostic)
+                self.results.put((token,None,detail))
         threading.Thread(target=work,daemon=True,name='qwen-planner').start()
     def poll(self):
         try:result=self.results.get_nowait();self.busy=False;return result
@@ -72,7 +76,8 @@ def send_control(command,root=ROOT):
     if command=='status':
         active=state.get('active')
         return {'run_id':state.get('run_id'),'heartbeat':state.get('heartbeat'),'paused':state['paused'],
-                'active':{k:active[k] for k in ('id','name','objective','index','status')} if active else None,'events':state['events'][-4:]}
+                'pause_reason':state.get('pause_reason'),'heartbeat_age_seconds':round(time.time()-state.get('heartbeat',0),1),
+                'control_ack':state.get('control_ack'),'active':{k:active[k] for k in ('id','name','objective','index','status')} if active else None,'events':state['events'][-4:]}
     if command not in ('pause','resume','stop','cancel'):raise ValueError('Unknown controller command')
     request={'id':uuid.uuid4().hex,'run_id':state.get('run_id'),'command':command}
     write_json(root/'runtime/controller-command.json',request)
@@ -96,10 +101,14 @@ def apply_control(controller,root):
 
 def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None):
     root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
+    model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused']
     controller.state['run_id']=uuid.uuid4().hex;controller.save()
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
+        if was_paused and not controller.state['paused']:
+            model_errors=0;errors=0;reads=0;retry_at=0;prefetched=None
+        was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
         active=controller.state['active']
         if controller.state['paused']:proposal=None
@@ -109,9 +118,13 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if controller.state['paused']:
                 controller.event('decision_discarded',reason='paused')
             elif error:
-                errors+=1;last_query={'model_error':error};controller.event('model_error',error=error)
-                if errors>=3:controller.pause('Three model failures; check endpoint and use control resume')
+                model_errors+=1;last_query={'model_error':error}
+                delay=min(30,2**model_errors);retry_at=time.monotonic()+delay
+                controller.event('model_error',attempt=model_errors,max_attempts=3,error=error,
+                                 retry_seconds=delay if model_errors<3 else None,diagnostic_file='runtime/last-model-error.json')
+                if model_errors>=3:controller.pause('Three model failures. Read runtime/player.log and last-model-error.json, correct the reported issue, then run python runner.py control resume')
             else:
+                model_errors=0
                 decision,usage=result
                 controller.event('model_decision',kind=decision['kind'],name=decision['name'],usage=usage)
                 # A planned successor based on a failed/cancelled skill cannot start.
@@ -137,7 +150,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             from .skills import compile_skill
                             compile_skill(decision['name'],decision['arguments'])
                             proposal=(decision,source);reads=0
-                        if decision['public_status']:controller.public(decision['public_status'])
+                        if decision['public_status']:
+                            controller.event('public_action',message=decision['public_status']);controller.public(decision['public_status'])
                     except Exception as exc:
                         last_query={'decision_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                         if reads>9 or errors>=3:controller.pause('Repeated invalid decisions or inspection without execution')
@@ -152,7 +166,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                 if errors>=3:controller.pause('Repeated skill submission failure')
         active=controller.state['active']
-        if not controller.state['paused'] and not worker.busy and not proposal:
+        if not controller.state['paused'] and not worker.busy and not proposal and time.monotonic()>=retry_at:
             # Preplan one successor while the current skill runs its final nodes.
             near_end=active and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
             if not active or near_end:
@@ -161,6 +175,14 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 if active:prefetched=active['id']
         if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:
             controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
+        if time.monotonic()-last_status>=10:
+            active=controller.state['active'];char=controller.observation['character']
+            controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'retry_wait' if time.monotonic()<retry_at else 'idle',
+                skill=active['name'] if active else None,node=active['index'] if active else None,
+                total_nodes=len(active['nodes']) if active else None,position=char.get('position'),
+                model_wait_seconds=round(time.monotonic()-worker.started,1) if worker.busy else None,pause_reason=controller.state.get('pause_reason'))
+            last_status=time.monotonic()
+        was_paused=controller.state['paused']
         if max_cycles and cycles>=max_cycles:break
         delay=max(0,settings['tick_seconds']-(time.monotonic()-began))
         if stop_event:stop_event.wait(delay)
@@ -169,10 +191,23 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
 
 
 def run(args,root=ROOT):
+    log=RunLog(root,json_console=getattr(args,'json_logs',False))
+    try:
+        return _run(args,root,log)
+    except Exception as exc:
+        log.emit({'event':'fatal','error_type':type(exc).__name__,'error':str(exc)[:1000],
+                  'next':'See runtime/player.log; no automatic save reset or game-process termination'})
+        raise
+    finally:log.close()
+
+
+def _run(args,root,log):
     root=Path(root);settings=load_settings(root,args)
-    model=Model(settings['base_url'],settings['model'],settings['api_key_env'],settings['model_timeout'])
-    # Endpoint/tool-format canary before launching the game or modifying controller state.
-    probe=model.probe()
+    log.emit({'event':'startup','model':settings['model'],'endpoint':safe_endpoint(settings['base_url']),
+              'log_file':str(root/'runtime/player.log'),'json_log_file':str(root/'runtime/player.jsonl')})
+    model=Model(settings['base_url'],settings['model'],settings['api_key_env'],settings['model_timeout'],event_sink=log.emit)
+    log.emit({'event':'model_connecting'})
+    probe=model.probe();log.emit({'event':'model_connected',**probe})
     if args.check:
         decision,usage=model.decide('Connection test only. Return a note named connection with arguments {"ok":true}. Do not request a skill.',{'connection_test':True})
         if decision['kind']!='note':raise RuntimeError('Model canary did not honor read-only test')
@@ -182,17 +217,21 @@ def run(args,root=ROOT):
     goal=goal_path.read_text(encoding='utf-8')
     if not 1<=len(goal)<=8000:raise ValueError('Goal must be 1..8000 characters; keep procedures in skills')
     with file_lock(root/'runtime/controller.guard'):
-        if not args.attach:start(root,watch=not args.no_watch,controller=True)
+        if not args.attach:
+            log.emit({'event':'game_starting','watch':not args.no_watch})
+            started=start(root,watch=not args.no_watch,controller=True)
+            log.emit({'event':'game_ready','state':started['state']})
+        else:log.emit({'event':'game_attaching'})
         client=Client(root,controller=True)
-        def emit(event):print(json.dumps(event,ensure_ascii=False),flush=True)
-        controller=Controller(client,root,emit)
-        controller.resume()  # Explicit play invocation resumes preserved intent.
+        controller=Controller(client,root,log.emit)
+        log.emit({'event':'world_bound','world_id':controller.state['world_id'],'tick':controller.observation['tick'],
+                  'recovered_skill':(controller.state.get('active') or {}).get('name')})
+        controller.resume()
         try:
             return loop(controller,model,goal,settings,root)
         except KeyboardInterrupt:
             return {'status':'stopped','reason':'Ctrl+C'}
         finally:
-            # Only jobs associated with this controller are automatically cancelled.
             try:controller.pause('Controller exiting')
             except Exception as exc:controller.event('stop_warning',error=str(exc))
             try:

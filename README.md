@@ -18,6 +18,9 @@ and `--model`, or copy `agent.example.json` to `agent.local.json`. The check ver
 real structured model response without starting the game. The launcher then discovers
 Steam, starts/resumes the isolated world and opens the follower viewer.
 
+Readable logs are saved in `runtime/player.log`; model schema diagnostics are in
+`runtime/last-model-error.json`. Use `play.cmd --json-logs` for JSON console events.
+
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
 Do not delete runtime or saves. Bridge revision 7 is required; older running servers

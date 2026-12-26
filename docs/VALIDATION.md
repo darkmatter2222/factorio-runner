@@ -1,3 +1,13 @@
+# Player logging and decision-shape diagnostics
+
+160 Python/Lua/MCP tests passed. Python compilation and `runner.py play --help` passed.
+New tests cover response-field diagnostics, safe transport normalization, ambiguous and
+multi-call rejection, diagnostic transcript exclusion, endpoint credential redaction,
+readable/JSON files, rotation, retry feedback/backoff and resume budget reset. The HTTP
+fixture reproduces invalid decision shape; the original response from the user's Qwen
+server was not captured by the old logger, so its exact malformed field remains unknown.
+No live user-endpoint or gameplay claim is made. This update does not change bridge 7.
+
 # Standalone controller and bridge revision 7 validation
 
 148 Python/Lua/MCP tests and 8 Node compatibility tests passed locally. TypeScript

@@ -1,6 +1,9 @@
 """Small OpenAI-compatible client. Stores decisions/usage, never hidden reasoning."""
 import json
 import os
+import time
+import uuid
+from .diagnostics import safe_endpoint
 import urllib.request
 import urllib.error
 from .skills import CATALOG,CHECK_HELP
@@ -14,6 +17,7 @@ Live state overrides notes. Only skill completion evidence proves success. No ra
 Use existing machines before building replacements. Resolve exact recipe names via product queries; a guessed name failing is not a technology lock.
 Prefer reusable skills and multi-action work orders. Check costs and reserve materials for the current objective. Avoid stockpiling unrelated ore.
 While a skill is active you may inspect to prepare its successor, but a proposed next skill must wait for completion and fresh validation.
+If last_query contains model_error.validation_errors, correct those exact schema errors on your next call. Do not repeat the invalid shape.
 Known defects/rejected plans must not be retried unchanged. Respond with one concise public_status and one decision.
 Inspect names: observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
 Load playbook {name:"whole_game"} once and the relevant subject as needed; persist only short useful facts.
@@ -24,9 +28,68 @@ For spatial/scan keep output bounded. note stores a short durable fact in argume
 '''
 
 
+EXAMPLE={'kind':'inspect','name':'observe','arguments':{},'public_status':'Checking the factory'}
+FIELDS={'kind','public_status','name','arguments'}
+
+
+class DecisionError(ValueError):
+    def __init__(self,issues,diagnostic):
+        self.diagnostic={**diagnostic,'validation_errors':issues,'expected_example':EXAMPLE}
+        super().__init__('; '.join(issues))
+
+
+def validate_decision(result):
+    """Log schema structure only. Never retain raw response/content/reasoning fields."""
+    diagnostic={'response_type':type(result).__name__};normalizations=[]
+    def fail(message):raise DecisionError([message],diagnostic)
+    if not isinstance(result,dict):fail('Response must be a JSON object')
+    choices=result.get('choices')
+    if not isinstance(choices,list) or len(choices)!=1:fail('Response must contain exactly one choice')
+    choice=choices[0]
+    if not isinstance(choice,dict):fail('choices[0] must be an object')
+    finish=choice.get('finish_reason');diagnostic['finish_reason']=finish if finish in ('tool_calls','stop','length','content_filter',None) else 'other'
+    if finish=='length':fail('Model output truncated; no action accepted')
+    message=choice.get('message')
+    if not isinstance(message,dict):fail('choices[0].message must be an object')
+    calls=message.get('tool_calls')
+    diagnostic['tool_calls_type']=type(calls).__name__
+    if not isinstance(calls,list) or len(calls)!=1:fail('Model must return exactly one decide tool call')
+    function=calls[0].get('function') if isinstance(calls[0],dict) else None
+    if not isinstance(function,dict) or function.get('name')!='decide':fail('Tool function must be named decide')
+    raw=function.get('arguments');diagnostic['tool_arguments_type']=type(raw).__name__
+    if isinstance(raw,str):
+        try:decision=json.loads(raw)
+        except (ValueError,TypeError):fail('decide arguments must contain valid JSON (raw text omitted)')
+    elif isinstance(raw,dict):decision=dict(raw);normalizations.append('backend supplied object tool arguments')
+    else:fail('decide arguments must be a JSON object or JSON object string')
+    diagnostic['decision_type']=type(decision).__name__
+    if not isinstance(decision,dict):fail('Decoded decide arguments must be an object')
+    diagnostic['field_types']={k:type(decision[k]).__name__ for k in sorted(FIELDS) if k in decision}
+    diagnostic['missing_fields']=sorted(FIELDS-set(decision))
+    diagnostic['unexpected_field_count']=len(set(decision)-FIELDS)
+    # These changes alter presentation/transport only; never infer an action or its kind.
+    if 'public_status' not in decision:decision['public_status']='';normalizations.append('missing optional public_status defaulted to empty')
+    if isinstance(decision.get('arguments'),str):
+        try:args=json.loads(decision['arguments'])
+        except ValueError:args=None
+        if isinstance(args,dict):decision['arguments']=args;normalizations.append('decoded JSON-string arguments object')
+    issues=[]
+    missing=FIELDS-set(decision)
+    if missing:issues.append('Missing required fields: '+', '.join(sorted(missing)))
+    if set(decision)-FIELDS:issues.append('Unexpected top-level fields: '+str(len(set(decision)-FIELDS))+'; only kind, name, arguments and public_status are permitted')
+    if not isinstance(decision.get('kind'),str) or decision['kind'] not in ('skill','inspect','note'):issues.append('kind must be skill, inspect or note')
+    if not isinstance(decision.get('name'),str) or not 1<=len(decision['name'])<=80:issues.append('name must be a string of 1..80 characters')
+    if not isinstance(decision.get('arguments'),dict):issues.append('arguments must be an object, received '+type(decision.get('arguments')).__name__)
+    status=decision.get('public_status')
+    if not isinstance(status,str) or len(status.encode())>240:issues.append('public_status must be a string of at most 240 bytes')
+    if issues:raise DecisionError(issues,diagnostic)
+    return decision,normalizations
+
+
 class Model:
-    def __init__(self,base_url,model='qwen4-35b-a3b',api_key_env='FACTORIO_LLM_API_KEY',timeout=45):
+    def __init__(self,base_url,model='qwen4-35b-a3b',api_key_env='FACTORIO_LLM_API_KEY',timeout=45,event_sink=None):
         self.base_url=base_url.rstrip('/');self.model=model;self.timeout=timeout;self.key=os.environ.get(api_key_env,'')
+        self.event_sink=event_sink or (lambda event:None)
         if not self.base_url.startswith(('http://','https://')):raise ValueError('Model URL must use http or https')
     def http(self,path,payload=None):
         headers={'Content-Type':'application/json'}
@@ -37,23 +100,32 @@ class Model:
                 raw=response.read(2_000_001)
                 if len(raw)>2_000_000:raise ValueError('Model response exceeds limit')
                 return json.loads(raw)
-        except urllib.error.HTTPError as exc:raise RuntimeError(f'Model endpoint returned HTTP {exc.code}') from None
+        except urllib.error.HTTPError as exc:raise RuntimeError(f'Model endpoint returned HTTP {exc.code}; response body omitted') from None
+        except urllib.error.URLError:raise RuntimeError('Model endpoint connection failed; check endpoint reachability') from None
     def probe(self):
         ids=[m['id'] for m in self.http('/models').get('data',[])]
         if self.model not in ids:raise RuntimeError('Configured Qwen model not found; available models: '+', '.join(ids))
-        return {'model':self.model,'endpoint':self.base_url}
+        return {'model':self.model,'endpoint':safe_endpoint(self.base_url)}
     def decide(self,goal,context):
-        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
+        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+'\nRequired decision example: '+json.dumps(EXAMPLE)+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
             {'role':'user','content':json.dumps({'goal':goal,'state':context},separators=(',',':'))}],
             'tools':[DECISION],'tool_choice':{'type':'function','function':{'name':'decide'}},'temperature':0.15,'max_tokens':2048,'stream':False}
-        result=self.http('/chat/completions',payload)
-        choice=result['choices'][0]
-        if choice.get('finish_reason')=='length':raise ValueError('Model output truncated; no action accepted')
-        calls=choice['message'].get('tool_calls',[])
-        if len(calls)!=1 or calls[0]['function']['name']!='decide':raise ValueError('Model must return exactly one decide tool call')
-        decision=json.loads(calls[0]['function']['arguments'])
-        if set(decision)!={'kind','public_status','name','arguments'} or decision['kind'] not in ('skill','inspect','note') or not isinstance(decision['arguments'],dict):raise ValueError('Invalid decision shape')
-        if not isinstance(decision['name'],str) or not 1<=len(decision['name'])<=80:raise ValueError('Decision name must be 1..80 characters')
-        status=decision['public_status']
-        if not isinstance(status,str) or len(status.encode())>240:raise ValueError('Public status must be <=240 bytes')
-        return decision,result.get('usage',{})
+        request_id=uuid.uuid4().hex[:12];began=time.monotonic()
+        self.event_sink({'event':'model_request','request_id':request_id,'model':self.model,'endpoint':safe_endpoint(self.base_url),
+                         'context_chars':len(payload['messages'][1]['content']),'max_output_tokens':2048,'timeout_seconds':self.timeout})
+        try:
+            result=self.http('/chat/completions',payload)
+            decision,normalizations=validate_decision(result)
+        except DecisionError as exc:
+            exc.diagnostic.update(request_id=request_id,elapsed_ms=round((time.monotonic()-began)*1000))
+            self.event_sink({'event':'model_invalid',**exc.diagnostic})
+            raise
+        except Exception as exc:
+            self.event_sink({'event':'model_transport_error','request_id':request_id,'error_type':type(exc).__name__,
+                             'elapsed_ms':round((time.monotonic()-began)*1000)})
+            raise
+        raw_usage=result.get('usage',{})
+        usage={k:v for k,v in raw_usage.items() if k in ('prompt_tokens','completion_tokens','total_tokens') and isinstance(v,int) and not isinstance(v,bool)} if isinstance(raw_usage,dict) else {}
+        self.event_sink({'event':'model_response','request_id':request_id,'elapsed_ms':round((time.monotonic()-began)*1000),
+                         'kind':decision['kind'],'usage':usage,'normalizations':normalizations})
+        return decision,usage

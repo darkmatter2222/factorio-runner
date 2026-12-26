@@ -21,6 +21,7 @@ def main():
     play=sub.add_parser('play',help='Standalone Qwen player; no OpenCode required')
     play.add_argument('--goal',default='goal.md');play.add_argument('--base-url');play.add_argument('--model')
     play.add_argument('--no-watch',action='store_true');play.add_argument('--attach',action='store_true')
+    play.add_argument('--json-logs',action='store_true',help='Emit JSON console events instead of readable logs')
     play.add_argument('--check',action='store_true',help='Probe model and structured decisions without starting Factorio')
     control=sub.add_parser('control');control.add_argument('action',choices=['status','pause','resume','stop','cancel'])
     s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
