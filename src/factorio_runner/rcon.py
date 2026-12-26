@@ -2,6 +2,8 @@
 import json
 import socket
 import struct
+import time
+import uuid
 
 class RconError(RuntimeError):
     pass
@@ -36,8 +38,23 @@ class Rcon:
         ident, kind = struct.unpack('<ii', data[:8])
         return ident, kind, data[8:-2]
 
+    @staticmethod
+    def _framed_command(command, marker):
+        prefix = '/silent-command '
+        if not command.startswith(prefix):
+            raise RconError('Only /silent-command Lua requests are supported')
+        lua = command[len(prefix):]
+        # One command owns both its output and terminator. Never pipeline a second
+        # RCON request while the first may still be queued by the game.
+        return (prefix + 'local runner_ok, runner_err = pcall(function()\n' + lua +
+                '\nend); if not runner_ok then rcon.print(helpers.table_to_json('
+                '{ok=false,error=tostring(runner_err)})) end; rcon.print("' + marker + '")')
+
     def command(self, command):
-        # Never automatically retry a command after an uncertain transport outcome.
+        marker = '__factorio_runner_end_' + uuid.uuid4().hex + '__'
+        framed = self._framed_command(command, marker)
+        deadline = time.monotonic() + self.timeout
+        # No automatic retries: a lost reply can follow a successful mutation.
         with socket.create_connection((self.host, self.port), self.timeout) as sock:
             sock.settimeout(self.timeout)
             self._send(sock, 1, 3, self.password)
@@ -49,20 +66,23 @@ class Rcon:
                     break
             else:
                 raise RconError('Missing RCON authentication acknowledgement')
-            self._send(sock, 2, 2, command)
-            # Factorio processes commands in order. A second command is an end marker.
-            self._send(sock, 3, 2, '/silent-command rcon.print("runner-end")')
-            parts, size = [], 0
+            self._send(sock, 2, 2, framed)
+            result = bytearray()
+            terminator = marker.encode('ascii')
             for _ in range(4096):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RconError('RCON response timed out before completion; inspect the original action ID before retrying')
+                sock.settimeout(remaining)
                 ident, _, body = self._read(sock)
-                if ident == 3:
-                    return b''.join(parts).decode('utf-8')
                 if ident != 2:
                     raise RconError('Unexpected RCON request identifier')
-                size += len(body)
-                if size > 8_388_608:
+                result.extend(body)
+                if len(result) > 8_388_608:
                     raise RconError('RCON response too large')
-                parts.append(body)
+                boundary = result.find(terminator)
+                if boundary >= 0:
+                    return bytes(result[:boundary]).decode('utf-8').rstrip('\r\n')
             raise RconError('Too many RCON packets')
 
     def call(self, request):
