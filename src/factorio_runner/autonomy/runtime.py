@@ -18,29 +18,7 @@ DEFAULTS={'base_url':'http://databrick:8110/v1','model':'qwen4-35b-a3b',
           'api_key_env':'FACTORIO_LLM_API_KEY','model_timeout':45,'tick_seconds':0.5}
 
 
-def bounded(value,limit=14000):
-    """Bound the entire serialized value, preserving JSON and explicit truncation."""
-    if limit < 64:raise ValueError('Context limit must be at least 64')
-    def size(v):return len(json.dumps(v,ensure_ascii=True))
-    if size(value)<=limit:return value
-    if isinstance(value,dict):
-        out={'_truncated':True}
-        for key,item in value.items():
-            room=limit-size(out)-size(str(key))-8
-            if room<64:break
-            candidate=item if size(item)<=room else bounded(item,room)
-            if size({**out,key:candidate})<=limit:out[key]=candidate
-        return out
-    if isinstance(value,list):
-        out={'items':[],'truncated':True,'total':len(value)}
-        for item in value:
-            if size({**out,'items':out['items']+[item]})>limit:break
-            out['items'].append(item)
-        return out
-    # JSON escaping can expand Unicode/control characters by more than one byte.
-    text=str(value)
-    while size(text)>limit:text=text[:max(0,len(text)//2)]
-    return text
+from .working_memory import bounded,inspection_key
 
 
 class PlannerWorker:
@@ -101,13 +79,13 @@ def apply_control(controller,root):
 
 def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None):
     root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
-    model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused']
+    model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={}
     controller.state['run_id']=uuid.uuid4().hex;controller.save()
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
         if was_paused and not controller.state['paused']:
-            model_errors=0;errors=0;reads=0;retry_at=0;prefetched=None
+            model_errors=0;errors=0;reads=0;retry_at=0;prefetched=None;inspection_counts={}
         was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
         active=controller.state['active']
@@ -135,10 +113,16 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     last_query={'replan':'Previous skill failed or was cancelled; use current evidence'};proposal=None
                 else:
                     try:
+                        if token.get('require_skill') and decision['kind']!='skill':
+                            raise ValueError('Recovery decision must select an executable skill from supplied evidence; repeated inspection is not progress')
                         if decision['kind']=='inspect':
                             reads+=1
+                            key=inspection_key(decision['name'],decision['arguments'])
+                            inspection_counts[key]=inspection_counts.get(key,0)+1
                             if reads>8:raise ValueError('Inspection budget exhausted: select a skill from known prerequisites or a specific blocker')
-                            last_query={'inspection':decision['name'],'result':bounded(controller.inspect(decision['name'],decision['arguments']))}
+                            last_query={'inspection':decision['name'],'result':bounded(controller.inspect(decision['name'],decision['arguments'])),
+                                'repeat_count':inspection_counts[key],'next':'Use retained inspection_memory and current character state. Resolve the blocker or choose a skill; do not restart the observation/playbook cycle.'}
+                            controller.event('inspection_completed',name=decision['name'],repeat_count=inspection_counts[key],reads_remaining=max(0,8-reads))
                         elif decision['kind']=='note':
                             reads+=1
                             if reads>8:raise ValueError('No execution after eight decisions; controller paused for diagnosis')
@@ -162,7 +146,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if source and (not prior or prior['status']!='completed'):
                 last_query={'replan':'Successor invalidated by failed/cancelled skill'}
             else:
-                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0
+                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0;inspection_counts={}
                 except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                 if errors>=3:controller.pause('Repeated skill submission failure')
         active=controller.state['active']
@@ -171,7 +155,12 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             near_end=active and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
             if not active or near_end:
                 context=bounded(controller.context(),22000);context['last_query']=last_query
-                worker.request(goal,context,{'active':active['id'] if active else None})
+                suggestions=(context.get('blocker') or {}).get('suggested_skills',[])
+                require_skill=not active and reads>=4 and bool(suggestions)
+                context['planning']={'reads_since_action':reads,'reads_remaining':max(0,8-reads),
+                    'require_skill':require_skill,'suggested_skills':suggestions,
+                    'instruction':'Select a prerequisite recovery skill now' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
+                worker.request(goal,context,{'active':active['id'] if active else None,'require_skill':require_skill})
                 if active:prefetched=active['id']
         if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:
             controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')

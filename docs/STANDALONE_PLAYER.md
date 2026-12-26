@@ -212,3 +212,29 @@ When diagnosing, inspect `runtime/player.log` and `runtime/last-model-error.json
 the reported problem, then use `python runner.py control resume`. If the endpoint itself
 is unavailable, the detailed shape file may describe an older failure; use timestamps and
 request IDs. `control status` also reports pause reason and heartbeat age.
+
+## Material failures and repeated inspection
+
+Smelting now checks the named furnace and live recipe before walking or inserting fuel.
+It subtracts existing furnace inputs and finished outputs, retains existing fuel, and
+rejects missing character inventory before starting. The check runs again on arrival.
+A short transfer remains an incomplete task; its error names the item, requested/moved
+counts, direction and inventory. Existing items are never refunded or duplicated by
+replaying a partly completed plan.
+
+The planner retains bounded, tick-stamped inspection results and loaded-guide summaries
+in controller-state.json. Its current character snapshot is supplied separately and takes
+precedence. Reading another result no longer discards the only copy of the prior one.
+Repeated inspection counts and remaining decision budget are visible in the context/log.
+
+A missing-material blocker supplies exact requirements and, when a bounded live resource
+lookup finds a charted patch, a proposed gather skill. Qwen chooses the action. After four
+inspection decisions with an available recovery candidate, its tool schema requests a
+skill decision rather than more inspection. Candidates still pass normal controller checks;
+there is no blind fallback movement or fabricated resource location. Once ingredients are
+available, the suggestion returns to the deferred smelting objective. This is not a guarantee
+that an arbitrary model will choose correctly; repeated invalid decisions still pause.
+
+On restart, the latest archived smelting failure with a known short-transfer receipt can
+be reconciled against actual furnace contents to restore a recovery objective. Uncertain
+transport outcomes are not automatically replayed. Keep runtime/skills and state intact.

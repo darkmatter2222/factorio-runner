@@ -1,5 +1,6 @@
 """Small OpenAI-compatible client. Stores decisions/usage, never hidden reasoning."""
 import json
+import copy
 import os
 import time
 import uuid
@@ -20,7 +21,10 @@ While a skill is active you may inspect to prepare its successor, but a proposed
 If last_query contains model_error.validation_errors, correct those exact schema errors on your next call. Do not repeat the invalid shape.
 Known defects/rejected plans must not be retried unchanged. Respond with one concise public_status and one decision.
 Inspect names: observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
-Load playbook {name:"whole_game"} once and the relevant subject as needed; persist only short useful facts.
+Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
+Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
+When blocker is present, resolve its missing prerequisites before returning to the rocket technology overview.
+Choose a smaller feasible batch or a supplied suggested skill; do not retry a rejected material plan unchanged.
 technology_frontier {target:"rocket-silo"} computes unfinished prerequisites from the live game; trigger research must be performed, not queued.
 Before using work_order, read playbook {name:"tool_contracts"} for exact operation arguments.
 playbook names: tool_contracts, index, whole_game, production, research_power, logistics, oil, rocket, recovery.
@@ -107,9 +111,15 @@ class Model:
         if self.model not in ids:raise RuntimeError('Configured Qwen model not found; available models: '+', '.join(ids))
         return {'model':self.model,'endpoint':safe_endpoint(self.base_url)}
     def decide(self,goal,context):
-        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+'\nRequired decision example: '+json.dumps(EXAMPLE)+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
+        tool=copy.deepcopy(DECISION)
+        require_skill=context.get('planning',{}).get('require_skill',False)
+        if require_skill:tool['function']['parameters']['properties']['kind']['enum']=['skill']
+        instruction='\nExecution recovery mode: kind MUST be skill. Choose a grounded suggested skill or another verified executable skill, not inspect/note.' if require_skill else ''
+        example=({'kind':'skill',**context['planning']['suggested_skills'][0],'public_status':'Resolving the material shortage'} if require_skill else EXAMPLE)
+        example.pop('basis',None)
+        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+instruction+'\nRequired decision example: '+json.dumps(example)+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
             {'role':'user','content':json.dumps({'goal':goal,'state':context},separators=(',',':'))}],
-            'tools':[DECISION],'tool_choice':{'type':'function','function':{'name':'decide'}},'temperature':0.15,'max_tokens':2048,'stream':False}
+            'tools':[tool],'tool_choice':{'type':'function','function':{'name':'decide'}},'temperature':0.15,'max_tokens':2048,'stream':False}
         request_id=uuid.uuid4().hex[:12];began=time.monotonic()
         self.event_sink({'event':'model_request','request_id':request_id,'model':self.model,'endpoint':safe_endpoint(self.base_url),
                          'context_chars':len(payload['messages'][1]['content']),'max_output_tokens':2048,'timeout_seconds':self.timeout})

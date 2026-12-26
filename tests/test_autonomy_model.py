@@ -80,3 +80,10 @@ class ModelTests(unittest.TestCase):
             decisions=[e for e in events if e['event']=='model_decision']
             self.assertEqual([e['kind'] for e in decisions[:3]],['inspect','note','skill'])
             self.assertFalse(any(e['event'] in ('model_error','decision_rejected') for e in events))
+    def test_recovery_mode_constrains_kind_without_changing_normal_schema(self):
+        option={'name':'gather','arguments':{'resource':'iron-ore','position':{'x':2,'y':0},'count':7},'basis':'charted evidence'}
+        self.decisions=[{'kind':'skill','name':option['name'],'arguments':option['arguments'],'public_status':'Gathering missing ore'}]
+        self.model.decide('Play',{'planning':{'require_skill':True,'suggested_skills':[option]}})
+        self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill'])
+        self.model.decide('Play',{})
+        self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill','inspect','note'])

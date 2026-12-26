@@ -1,3 +1,17 @@
+# Smelting prerequisites and inspection-memory recovery
+
+169 Python/Lua/MCP tests passed, plus Python compilation. New regressions reproduce a
+three-ore/ten-plate mismatch and verify rejection before movement or fuel insertion,
+existing furnace input/output/fuel reuse, restart recovery from an archived known partial
+transfer, retained inspection facts across decisions/restarts, and execution-mode handoff
+with a grounded recovery candidate. HTTP tests check that the recovery-only skill schema
+does not leak into later ordinary requests. These are simulated engine/HTTP tests; the
+user's live continuation is still the acceptance check.
+
+The uploaded logs show real navigation and fuel insertion succeeded before a short ore
+transfer, followed by repeated guide/technology reads and a budget pause. The update
+addresses those mechanisms without resetting the world or changing bridge revision 7.
+
 # Valid model-response dispatch regression
 
 Fixed the `Controller.event()` parameter collision when a valid model decision included

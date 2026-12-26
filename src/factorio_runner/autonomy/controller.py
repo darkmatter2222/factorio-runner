@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import math
+import re
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +13,7 @@ from ..feedback import changes
 from .skills import compile_skill,position
 from .knowledge import read_playbook,technology_frontier,BOOKS
 from .layout import validate_layout,electric_route
+from .working_memory import bounded,remember_inspection,memory_context,inspection_key
 
 INSPECT={'observe','resources','recipes','technology','scan','entity','spatial','modules','evidence','build_sites','layout','placement'}
 
@@ -30,6 +32,7 @@ class Controller:
             receipt=client.request('action_status',{'id':pending['id']})
             if receipt.get('status')!='done':raise RuntimeError('Persisted pending receipt is missing or uncertain in the live save; reconcile before resuming')
         self.observation=client.request('observe');self.state['min_tick']=self.observation['tick'];self.save()
+        self._recover_short_smelt()
     def save(self):write_json(self.path,self.state)
     def event(self,event_name,/,**data):
         event={'event':event_name,'tick':self.observation['tick'],'time':time.time(),
@@ -64,11 +67,30 @@ class Controller:
             if name=='scan':args={**args,'limit':min(64,args.get('limit',64)),'radius':min(32,args.get('radius',16))}
             result=self.client.request(name,args)
         else:raise ValueError('Unsupported inspection')
-        self.record_entities(result);self.save();return result
+        self.record_entities(result);remember_inspection(self.state,name,args,result,self.observation['tick']);self.save();return result
+    def _blocker_context(self):
+        blocker=copy.deepcopy(self.state.get('blocker'))
+        if blocker and blocker.get('required'):
+            stock=inventory_counts(self.observation['character']['inventory'])
+            blocker['missing']={k:v-stock[k] for k,v in blocker['required'].items() if v>stock[k]}
+            blocker['available']={k:stock[k] for k in blocker['required']}
+            if not blocker['missing']:
+                blocker['suggested_skills']=[{'name':blocker['skill'],'arguments':blocker['arguments']}]
+                blocker['next']='The previously missing character inventory is now available. Revalidate and resume the original task.'
+            else:
+                adjusted=[]
+                for option in blocker.get('suggested_skills',[]):
+                    item=option.get('arguments',{}).get('resource')
+                    if option['name']=='gather' and item in blocker['missing']:
+                        option['arguments']['count']=min(500,blocker['missing'][item]);adjusted.append(option)
+                blocker['suggested_skills']=adjusted
+        return blocker
+
     def context(self):
         active=self.state['active'];c=self.observation['character']
         return {'world_id':self.state['world_id'],'tick':self.observation['tick'],'paused':self.state['paused'],
             'playbooks':list(BOOKS),'character':c,'research':self.observation.get('research'),'launch_count':self.observation.get('launch_count'),
+            'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
             'diagnostics':self.observation.get('diagnostics'),
             'active':None if not active else {k:active.get(k) for k in ('id','name','objective','index','status','reason','reserved')},
             'entities':list(self.state['entities'].values())[-32:],'connections':self.state.get('connections',[])[-64:],'modules':self.observation.get('modules',{}),'notes':self.state['notes'],
@@ -83,6 +105,9 @@ class Controller:
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
         reserved={}
+        if name=='smelt':
+            _,reserved=self._smelt_plan(plan['nodes'][-1])
+            self._require_materials(name,args,reserved)
         if name in ('build_cell','power_cell','science_cell'):
             for e in args['entities']:
                 reserved[e['item']]=reserved.get(e['item'],0)+1
@@ -103,6 +128,7 @@ class Controller:
             plan['layout_preflight']=projection
         plan.update(signature=signature,id=uuid.uuid4().hex,objective=objective,status='running',index=0,sequence=0,node_state={},bindings={},
                     start_tick=self.observation['tick'],progress_tick=self.observation['tick'],baseline=copy.deepcopy(self.observation),reserved=reserved)
+        if self.state.get('blocker',{}).get('skill')==name:self.state.pop('blocker',None)
         self.state['active']=plan;self.state['revision']+=1;self.save()
         self.event('skill_started',id=plan['id'],name=name,objective=objective);self.public('Executing '+name,objective)
     def resolve(self,args):
@@ -134,7 +160,7 @@ class Controller:
         if operation=='craft':
             if receipt.get('partial'):raise RuntimeError('Craft queued only a partial batch; reconcile inventory')
             if self.observation['character'].get('crafting_queue'):return None
-        if operation=='transfer' and receipt.get('moved',0)<args['count']:raise RuntimeError('Short transfer: '+json.dumps(receipt))
+        if operation=='transfer' and receipt.get('moved',0)<args['count']:raise RuntimeError('Short transfer: '+json.dumps({'item':args['item'],'requested':args['count'],'moved':receipt.get('moved',0),'direction':args['direction'],'inventory':args['inventory'],'unit_number':args.get('unit_number'),'receipt':receipt}))
         a.pop('pending',None);return receipt
     def _navigate(self,node,ns):
         here=self.observation['character']['position'];target=node['position'];distance=math.dist((here['x'],here['y']),(target['x'],target['y']))
@@ -200,26 +226,78 @@ class Controller:
         self.observation=self.client.request('observe');stock=inventory_counts(self.observation['character']['inventory'])
         if not all(stock[k]>=v for k,v in ns['expected'].items()):raise RuntimeError('Craft output postcondition failed')
         return True
-    def _smelt(self,node,ns):
+    def _recover_short_smelt(self):
+        # Older versions archived arguments but omitted them from planning context.
+        # Recover only a known partial transfer, never an uncertain transport outcome.
+        if self.state.get('active') or self.state.get('blocker') or not self.state['history']:return
+        row=self.state['history'][-1]
+        if row.get('name')!='smelt' or row.get('status')!='blocked' or not (row.get('reason') or '').startswith('Short transfer:'):return
+        if not re.fullmatch(r'[0-9a-f]{32}',row.get('id','')):return
+        path=self.root/'runtime/skills'/(row['id']+'.json')
+        if not path.exists():return
+        try:
+            archived=json.loads(path.read_text());args=archived['arguments']
+            plan=compile_skill('smelt',args);_,required=self._smelt_plan(plan['nodes'][-1])
+            self._require_materials('smelt',args,required)
+            self.state['blocker']={'skill':'smelt','arguments':args,'missing':{},
+                'next':'Reconciled the old short transfer against current furnace contents; choose whether to complete the remaining collection.',
+                'suggested_skills':[{'name':'smelt','arguments':args}]}
+        except ValueError:
+            # Material failure already saved an actionable blocker; other failures
+            # remain explicit rather than fabricating a gather location.
+            if not self.state.get('blocker'):return
+        except (OSError,KeyError,TypeError,RuntimeError):return
+        self.event('recovery_context_restored',skill='smelt',source_id=row['id']);self.save()
+
+    def _require_materials(self,name,args,required):
+        stock=inventory_counts(self.observation['character']['inventory'])
+        missing={item:count-stock[item] for item,count in required.items() if count>stock[item]}
+        if not missing:return
+        blocker={'skill':name,'arguments':args,'required':required,'available':{k:stock[k] for k in required},
+                 'missing':missing,'suggested_skills':[],
+                 'next':'Gather missing ingredients or choose a smaller feasible batch. Do not reread the whole-game guide.'}
+        # A bounded read supplies grounded recovery choices; Qwen still chooses whether to execute.
+        for item,count in list(missing.items())[:2]:
+            try:
+                resources=self.inspect('resources',{'name':item,'radius':256})
+                nearest=resources.get('resources',{}).get(item,{}).get('nearest',[])
+                if nearest:
+                    blocker['suggested_skills'].append({'name':'gather','arguments':{'resource':item,'position':nearest[0]['position'],'count':min(500,count)},
+                        'basis':'Charted resource at observation tick '+str(self.observation['tick'])+'; reach and yield still require execution checks'})
+            except Exception:pass  # Missing resource telemetry is not a fabricated location.
+        self.state['blocker']=blocker;self.save()
+        raise ValueError('Material prerequisite failed before travel or transfer: '+json.dumps(blocker))
+
+    def _smelt_plan(self,node):
         e=self.client.request('entity',self.resolve(node['entity']));self.record_entities(e)
         inventories=e.get('inventories',[])
         def named(parts):
-            values=[v['name'] for v in inventories if any(part in v['name'] for part in parts)]
+            values=[v for v in inventories if any(part in v['name'] for part in parts)]
             if len(values)!=1:raise ValueError('Cannot identify furnace inventory; inspect exact inventory names')
             return values[0]
         source=named(('crafter_input','furnace_source'));output=named(('crafter_output','furnace_result'));fuel=named(('fuel',))
         recipes=[r for r in self.client.request('recipes',{'product':node['product'],'enabled_only':True}) if any(i['name']==node['ore'] for i in r['ingredients'])]
         if len(recipes)!=1:raise ValueError('Ambiguous smelting recipe; inspect live recipe')
         r=recipes[0];product=next(p for p in r['products'] if p['name']==node['product'])
-        if product.get('probability',1)!=1 or 'amount' not in product:raise ValueError('Smelting output is not deterministic')
+        if product.get('probability',1)!=1 or product.get('amount',0)<=0:raise ValueError('Smelting output is not deterministic')
         inputs=[i for i in r['ingredients'] if i.get('type','item')=='item']
-        if len(inputs)!=1:raise ValueError('Smelt skill expects one solid ingredient; use a production cell')
-        amount=math.ceil(node['count']/product['amount'])*inputs[0]['amount'];ref=node['entity']
-        nodes=[{'kind':'action','operation':'transfer','arguments':{**ref,'inventory':fuel,'item':node['fuel'],'count':node['fuel_count'],'direction':'insert'}},
-               {'kind':'action','operation':'transfer','arguments':{**ref,'inventory':source,'item':node['ore'],'count':amount,'direction':'insert'}},
-               {'kind':'wait_output','entity':ref,'inventory':output,'item':node['product'],'count':node['count']},
-               {'kind':'action','operation':'transfer','arguments':{**ref,'inventory':output,'item':node['product'],'count':node['count'],'direction':'extract'}}]
-        a=self.state['active'];a['nodes'][a['index']:a['index']+1]=nodes;return False
+        if len(inputs)!=1 or len(r['ingredients'])!=1:raise ValueError('Smelt skill expects one solid ingredient; use a production cell')
+        remaining=max(0,node['count']-inventory_counts(output['items'])[node['product']])
+        amount=max(0,math.ceil(remaining/product['amount'])*inputs[0]['amount']-inventory_counts(source['items'])[node['ore']])
+        fuel_amount=node['fuel_count'] if remaining and not inventory_counts(fuel['items'])[node['fuel']] else 0
+        ref=node['entity'];nodes=[];required={}
+        for inv,item,count in [(source,node['ore'],amount),(fuel,node['fuel'],fuel_amount)]:
+            if count:
+                required[item]=required.get(item,0)+count
+                nodes.append({'kind':'action','operation':'transfer','arguments':{**ref,'inventory':inv['name'],'item':item,'count':count,'direction':'insert'}})
+        nodes += [{'kind':'wait_output','entity':ref,'inventory':output['name'],'item':node['product'],'count':node['count']},
+                  {'kind':'action','operation':'transfer','arguments':{**ref,'inventory':output['name'],'item':node['product'],'count':node['count'],'direction':'extract'}}]
+        return nodes,required
+
+    def _smelt(self,node,ns):
+        nodes,required=self._smelt_plan(node)
+        a=self.state['active'];self._require_materials('smelt',a['arguments'],required)
+        a['nodes'][a['index']:a['index']+1]=nodes;return False
     def check(self,c):
         kind=c['kind'];obs=self.observation;baseline=self.state['active']['baseline']
         if kind=='inventory':actual=inventory_counts(obs['character']['inventory'])[c['item']];passed=actual>=c['minimum']
