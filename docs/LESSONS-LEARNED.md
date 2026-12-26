@@ -118,3 +118,28 @@ intentions/observations, not authority: **live Factorio state is authoritative.*
 - On a timed-out action, query `action_status` and reuse only its original ID/args.
 - After at most three failed attempts at the same action, inspect the cause and
   replan. For a blocked route, try a reachable intermediate waypoint.
+
+## Job-argument quirks (measured, steam-power session)
+
+- `mine` takes **`ticks`** (1–1800, default 120); `walk` takes **`max_ticks`**
+  (60–7200). Passing `max_ticks` to `mine` is silently ignored → the job runs the
+  120-tick default and can yield 0 items. Always use `ticks` for mine jobs.
+- The **first mine job after arriving** at a new spot can yield 0 even when the job
+  reports `done` (mine-iron-power-001). The next jobs each yielded ~15/1800 ticks.
+  Don't conclude the node is empty from one zero-yield job; check `resources` amounts.
+- `offshore-pump` places only on the **shore-side** tile adjacent to water:
+  (41.5, −5.5) → `can_place=true`, water tiles x≥42 → false. Verify with the
+  `placement` handler before spending materials.
+- Only `small-electric-pole` is unlocked early (wood 1 + cable 2 → 2 poles);
+  `big/medium-electric-pole` need steel (locked). A 100-tile power-line run is
+  therefore far more expensive than a ~100-pipe steam run for lab power.
+
+## Suspected 2.1 issue: automation-science-pack trigger
+
+- After researching `electronics` and `steam-power` **before** crafting a lab
+  (tick 240869), the `automation-science-pack` technology still read
+  `researched=false`; `runtime/techtree.json` shows prereqs satisfied, energy 0.
+- Ordering was ruled out as the cause. Next step: empirical re-test with fresh
+  action IDs once lab materials exist. If it still fails under proven-correct
+  conditions, report it as an external blocker (bridge/game version) rather than
+  retrying identical actions.
