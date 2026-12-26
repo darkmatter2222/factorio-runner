@@ -7,18 +7,36 @@ do not ask the user to open a world, start a server, run RCON commands, or steer
 ## First turn and every restart
 
 1. Read AGENTS.md and `.opencode/skills/factorio/SKILL.md`.
-2. Call `ensure_world_running(open_steam=true)` ONCE at the start of this session.
-   It discovers Steam, creates an isolated world if necessary, otherwise resumes,
-   starts the server, checks world identity/version, and opens the Steam viewer.
-   If MCP is unavailable but this checkout has Python, use `python runner.py start --watch`
-   and the `call` CLI for the entire run; MCP installation is optional.
-   CLI memory equivalents are `python runner.py recall` and
-   `python runner.py remember KEY --value JSON`. Read the skill for CLI examples. Do not repeatedly open Steam every turn.
-3. Call `game_read("hello")`, `game_read("observe")`, and `recall()`.
-   Reconcile live inventory, current job, modules, research, and launches with saved intent.
-4. If a job is running, poll it. If a prior action timed out, query action_status with
-   its original ID; never duplicate a mutation under a new ID without inspecting the world.
-5. Store a short current objective, next action IDs, layout decisions and expected measurements.
+2. First try `python runner.py attach` to reuse a healthy existing world.
+   If it is not running, call `ensure_world_running(open_steam=false)` or
+   `python runner.py start`. Wait for readiness. An existing startup lock may belong
+   to a live startup process; inspect that process rather than deleting the lock.
+3. Once the server is ready, explicitly run `python runner.py watch` through the shell.
+   This is the viewer command the user confirmed works. Opening the visible Steam game
+   is part of this goal, not an optional extra. Do not rely solely on `start --watch`.
+   If the user already has the correct world open and connected, reuse that viewer.
+   Do not relaunch Steam every turn.
+4. Read hello, observe and recall. If MCP is unavailable, use
+   `python runner.py call hello`, `python runner.py call observe`, and
+   `python runner.py recall`. The CLI can perform the entire run without MCP.
+   Reconcile inventory, current job, modules, research and launches with saved intent.
+5. Check the server log for a current viewer join (and any subsequent disconnect).
+   A successful watch command only means the launch was requested; RCON connectivity
+   does not prove that the graphical client joined. If join evidence is unavailable,
+   report that uncertainty and diagnose the viewer, rather than claiming it is visible.
+6. Once any existing character job has completed, survey the immediate area and issue
+   a short useful walk, approximately 3–6 tiles, to a reachable position. Record the
+   starting position, use a stable action ID, poll the job, and observe the ending
+   position. Require actual coordinate displacement before reporting that movement works.
+   A same-position walk or an accepted command is not sufficient. If blocked, inspect
+   and choose another nearby route; do not teleport or reset the world.
+7. Tell the user the AI character's current coordinates so they can locate it in the
+   viewer. The human's character and camera are separate from the AI character.
+   Do not claim that the camera follows the AI automatically; this is not implemented.
+   Continue ordinary visible walking, mining and building as the factory progresses.
+8. Store a short current objective, next action IDs, layout decisions and measurements.
+   CLI memory writes use `python runner.py remember KEY --value JSON`.
+   On a timed-out action, query action_status and reuse only its original ID/arguments.
 
 ## Objective
 
