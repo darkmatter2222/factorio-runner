@@ -138,7 +138,7 @@ def start(root=ROOT, watch=False, controller=False, save_path=None):
 def viewer_arguments(root, cfg):
     r = Path(root) / 'runtime'
     return ['--config', str(r / 'viewer.ini'), '--mod-directory', str(r / 'mods'),
-            '--mp-connect', f"{cfg['host']}:{cfg['game_port']}"]
+            '--disable-audio', '--fullscreen=false', '--mp-connect', f"{cfg['host']}:{cfg['game_port']}"]
 
 def launch_viewer(root, cfg):
     # Steam receives argument vector, not a shell string. User must close an already-open

@@ -92,18 +92,20 @@ class BridgeTests(unittest.TestCase):
         frame=self.g.panel.runner_status
         pane=frame.runner_body
         fonts=self.g.data.raw.font
-        self.assertEqual(fonts[frame.runner_title.style.font].size,54)
-        self.assertEqual(fonts[pane.details.style.font].size,42)
+        self.assertEqual(fonts[frame.runner_title.style.font].size,27)
+        self.assertEqual(fonts[pane.details.style.font].size,21)
         self.assertFalse(pane.details.style.single_line)
-        self.assertEqual(pane.details.style.maximal_width,1260)
+        self.assertEqual(pane.details.style.maximal_width,630)
         self.assertEqual(pane.vertical_scroll_policy,'auto')
         self.lua.execute("""
+        panel.runner_status.style.padding=16
         panel.runner_status.location={x=42,y=96}
         viewer.display_resolution={width=1920,height=1080};viewer.display_scale=1.5
         """)
         result=self.call('announce',{'action':'Smelting'},'hud-2')
         self.assertNotIn('hud_error',result['result'])
-        self.assertLess(pane.style.maximal_width,640)
+        self.assertEqual(frame.style.padding,8)
+        self.assertLess(pane.style.maximal_width,320)
         self.assertLess(pane.style.maximal_height,720)
         self.assertEqual(self.g.panel.runner_status.location.x,42)
         self.assertIn('Smelting',pane.details.caption)

@@ -138,6 +138,8 @@ class PersistenceTests(unittest.TestCase):
 
     def test_viewer_arguments_keep_paths_as_single_arguments(self):
         args=viewer_arguments(Path('folder with spaces'),{'host':'127.0.0.1','game_port':34197})
+        self.assertIn('--disable-audio',args)
+        self.assertIn('--fullscreen=false',args)
         self.assertIn('folder with spaces',args[1]);self.assertEqual(args[-1],'127.0.0.1:34197')
 
 class VerificationTests(unittest.TestCase):

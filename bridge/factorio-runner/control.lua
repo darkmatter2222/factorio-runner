@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 9
+local REVISION = 10
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -208,7 +208,6 @@ local function update_hud(p)
   if not frame then
     frame=root.add{type='frame',name='runner_status',direction='vertical'}
     frame.location={x=16,y=64}
-    frame.style.padding=16
     local title=frame.add{type='label',name='runner_title',caption='Factorio AI'}
     title.style.font='runner-hud-title'
     title.style.font_color={r=1,g=0.88,b=0.69}
@@ -220,12 +219,13 @@ local function update_hud(p)
     label.style.single_line=false
   end
   -- Style dimensions use logical pixels. Reserve space for padding and a scrollbar.
+  frame.style.padding=8 -- Apply to existing revision 9 frames too.
   local scale=p.display_scale
   local screen=p.display_resolution
   local pane=frame.runner_body
-  local width=math.min(1260,math.max(320,math.floor(screen.width/scale*0.48)-88))
+  local width=math.min(630,math.max(160,math.floor(screen.width/scale*0.24)-44))
   pane.details.style.maximal_width=width
-  pane.style.maximal_width=width+36
+  pane.style.maximal_width=width+18
   pane.style.maximal_height=math.max(100,math.floor((screen.height-80)/scale)-128)
   local function message(value, fallback)
     if not value or value=='' then return fallback end
