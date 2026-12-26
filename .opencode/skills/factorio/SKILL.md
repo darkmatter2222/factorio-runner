@@ -5,29 +5,17 @@ description: Start Steam Factorio, control the runner character, observe product
 
 # Startup
 
-First try `python runner.py attach`. Reuse a healthy existing world. If needed,
-start it using ensure_world_running(open_steam=false) or `python runner.py start`,
-then wait for readiness. Never delete a startup lock merely because another invocation
-encounters it; the owner may still be running.
+Run `python runner.py start`, then explicitly `python runner.py watch` once per session.
+Start preserves the existing world; watch launches Steam only if no viewer is connected,
+waits for the viewer to join, and verifies spectator-follow mode. The bridge automatically
+follows the AI on join and renews the camera after cutscene expiry. Human viewers never
+control the AI. `python runner.py unfollow` leaves a free spectator; `follow` resumes.
+Do not launch Steam every turn. If join fails, inspect the client/server log and retry
+watch after fixing the connection; never reset the world. OS startup locks release on
+process exit; a live legacy PID lock is deliberately not stolen.
 
-**Explicitly run `python runner.py watch` after readiness.** The user confirmed this
-command opens the game successfully. Visible Steam viewing is required for this goal.
-If already connected to the correct world, reuse the viewer. Do not open Steam every turn.
-A launch request and RCON access do not establish that the viewer joined: inspect the
-current server log for a join and subsequent disconnects. Diagnose viewer failures while
-preserving the existing world. Do not claim visual confirmation from an API response.
-
-Read hello, observe and recall before acting. After reconciling outstanding jobs, survey
-a safe nearby destination and walk approximately 3–6 tiles using a stable action ID.
-Poll job completion and compare before/after coordinates. Confirm real displacement,
-not a same-position path or merely an accepted request. Continue normal mining/building
-after this check. No teleport or save reset is permitted.
-
-The AI has its own character, separate from the human's character and camera. Report its
-coordinates so the user can find it. After the viewer joins, run `python runner.py follow --player darkmatter2222`.
-This uses a camera cutscene targeting the AI entity, without taking control of it.
-Follow lasts up to 24 hours by default; `python runner.py unfollow` restores normal
-control. Do not repeatedly re-enable follow after the user exits it. Steam's render window connects to the local server, not the RCON port.
+Read observe/recall and reconcile outstanding jobs. Make one short useful walk, compare
+coordinates, and proceed. API confirmation does not prove the video rendered on screen.
 
 # CLI fallback (no package installation required)
 
@@ -45,8 +33,9 @@ python runner.py recall
 python runner.py remember current-task --value '{"objective":"survey iron"}'
 ```
 
-These quoting examples work in bash and PowerShell; in cmd.exe use escaped double
-quotes or invoke via PowerShell. On Windows `py -3` is an alternative if `python` is
+For reliable Windows arguments, write JSON to `runtime/action.json` and use
+`python runner.py step walk --args-file runtime/action.json --id survey-001`.
+This avoids shell-specific JSON quoting; `call` also accepts `--args-file`. On Windows `py -3` is an alternative if `python` is
 unavailable. If both are absent, report the missing Python prerequisite. Do not keep
 retrying the same missing command. `python runner.py call` accepts every read/action
 listed below. CLI action IDs must be supplied with --id. For arithmetic use Python,
@@ -58,12 +47,14 @@ Use game_read(operation, arguments). Positions are `{ "x": 0, "y": 0 }`.
 
 | Operation | Arguments | Purpose |
 |---|---|---|
+| resources | center?, radius?:1..512, name? | Charted resource totals, bounds and five nearest tiles per type |
+| viewers | {} | Connected players and confirmed follower state |
 | hello | {} | World, version, character, force, capabilities |
 | observe | {} | Inventory, crafting queue, research, production counters, job, modules |
 | scan | center?, radius:1..64, type?, name?, offset?, limit:1..500, tiles? | Charted entities; water tiles optional; follow next_offset |
 | inspect | name, position, unit_number? | Status, inventories with indices, fluids, belt contents, recipe |
 | placement | item, position, direction?, belt_to_ground_type? | Live reach/collision/module guard preflight |
-| recipes | name?, enabled_only? | Live ingredients, products, crafting time |
+| recipes | name?, query?:substring, product?, enabled_only? | Live ingredients, products, crafting time |
 | technology | name? | Prerequisites, science needs, researched state |
 | job | {} | Poll bounded walk/mine job |
 | modules | {} | Registered sections and declared dependencies |
@@ -77,7 +68,10 @@ No pixel vision is needed. render_map writes a schematic; structured reads work 
 
 # Actions
 
-Use game_action(operation, arguments, action_id). IDs must be stable and unique per intent,
+Prefer game_step(operation, arguments, action_id), or CLI `step`, to submit once and
+wait up to 40 seconds for walk/mine, returning job plus observation. Check returned
+status; a deadline leaves the job running and does not cancel it. Craft only queues
+work: wait for inventory/queue evidence. game_action is available for nonblocking use. IDs must be stable and unique per intent,
 e.g. `iron-cell-01/furnace/build`. Record intended IDs/args with remember before issuing them.
 An error may occur after partial change; inspect state instead of blindly using a new ID.
 
@@ -87,11 +81,13 @@ An error may occur after partial change; inspect state instead of blindly using 
 | mine | name, position, unit_number?, ticks?:1..1800 | job ends + measured inventory/resource delta |
 | craft | recipe, count?:1..1000 | Craft queue drains + inventory grows |
 | build | item, position, direction?, belt_to_ground_type?:input/output | inspect entity; exact item consumed |
-| transfer | name, position, unit_number?, inventory:index, direction:insert/extract, item, count | Returned moved quantity + inventories |
+| transfer | name, position, unit_number?, inventory:index-or-name, direction:insert/extract, item, count | Returned moved quantity + inventories |
 | set_recipe | name, position, unit_number?, recipe | inspect recipe; only new recipe-less assemblers |
 | research | technology | observe research; technology.researched eventually true |
 | rotate | name, position, unit_number?, reverse? | inspect direction; unregistered runner entities only |
 | launch | name:rocket-silo, position, unit_number? | evidence contains new completed launch |
+| pickup | name:item-on-ground, position, unit_number? | moved/remaining; actual pickup reach and inventory capacity |
+| follow / unfollow | player?:connected-name | Camera follow / free spectator, never AI control |
 | cancel | {} | job is no longer running |
 | register_module | id, purpose, bounds:[x1,y1,x2,y2], entities:[{name,position,unit_number}], depends_on?:[id], ports?:[] | modules + fresh operational measurements |
 | checkpoint | {} | Asynchronous request; inspect runtime/server.log for finished save |
@@ -103,6 +99,15 @@ All bridge transfers/builds use normal quality. Space Age, trains, combat, circu
 advanced entity-specific configuration are outside this initial API. Start with base-game
 peaceful production and simple belts/pipes/poles, which are sufficient building blocks
 for a rocket. Full autonomous rocket capability remains to be demonstrated live.
+
+# Fast gameplay
+
+Use resources before repeated small scans. Filter recipes by query="chest" or product
+instead of guessing exact names. Drill output exits at drop_position into the receiver
+or onto the ground; inspect the drop tile and use pickup, not transfer from a guessed
+output inventory. Inspection warnings are partial telemetry, not failed placement.
+A build receipt with committed=true must not be repeated under a fresh ID.
+Use returned inventory names, e.g. fuel/chest/furnace_source, rather than guessing indices.
 
 # Build and diagnose
 

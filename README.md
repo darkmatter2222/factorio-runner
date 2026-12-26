@@ -1,3 +1,27 @@
+## December 26 reliability update (bridge revision 2)
+
+With the old agent and this repo's server stopped, run `git pull`, restart OpenCode,
+and enter `/goal forever goal.md`. Stop/restart an already active goal to reload its
+saved prompt. Keep runtime/ and runner.local.json: they identify your existing world.
+The goal explicitly runs `python runner.py start` followed by `python runner.py watch`.
+Watch now confirms a connected spectator following the AI; it no longer reports success
+merely because Steam was launched. All connected viewers automatically follow on join.
+`python runner.py unfollow` leaves a free spectator, never a playable human controller.
+
+Revision 2 fixes 2.1 fluid/technology inspection, separates committed builds from
+optional metadata failures, and adds named inventories, ground pickup, charted-resource
+summaries, recipe discovery and `step` (action + bounded wait + observation).
+Startup uses an OS lock that releases on crash and rejects incompatible running bridges
+with a restart instruction. No save reset is required.
+
+The repeated goal prompt is shorter. The HomeAILab OpenCode launcher configures providers
+and token budgets, not the backend Jinja template. The checked-in Qwen4 3090 256K profile
+already includes `--jinja --reasoning off`; that does not establish which profile is
+running or that model-internal reasoning is disabled. No shared model template was
+changed blindly. Use the gameplay tools/short goal first; select the low reasoning
+variant if your current provider supports it. Compare time to a measured milestone.
+See docs/RELIABILITY.md for validation limits and live checks.
+
 # Factorio Runner
 
 Tell OpenCode:
@@ -183,7 +207,8 @@ python tools/live_smoke.py --exercise
 ```
 
 Read `runtime/create.log` or `runtime/server.log` on startup failures. If a startup process
-crashed leaving `runtime/start.lock`, confirm no other startup is active before removing it.
+crashed, the OS lock releases automatically. Dead legacy PID locks are migrated; live or
+unknown legacy owners are rejected. Do not delete locks belonging to a live process.
 Do not repeatedly kill/restart servers to clear an error. An occupied RCON port with a wrong
 world or password is rejected. Change ports in config deliberately before starting a new run.
 
@@ -195,9 +220,8 @@ Implementation references: [Factorio command line](https://wiki.factorio.com/Com
 
 With the Steam viewer connected, run `python runner.py follow`. If multiple viewers
 are connected, use `python runner.py follow --player darkmatter2222`.
-The camera tracks the AI character using Factorio's cutscene controller for up to
-24 hours by default. `python runner.py unfollow` exits that mode and returns to normal
-control. `--seconds N` sets a shorter or longer duration (maximum seven days).
-This is a camera-only host operation; it does not move, teleport or take control of the AI.
-It works with the running bridge and needs no mod reload. Lua-mock tests cover the
-controller request; actual camera behavior still needs live confirmation.
+The bridge automatically places connected viewers in spectator-follow mode and renews
+tracking after expiry. `python runner.py unfollow` leaves a free spectator; `follow`
+resumes tracking. No playable human controller is restored. The AI is never teleported
+or assigned to a human. Pulling revision 2 requires a server restart to reload the mod.
+The Lua tests cover controller requests; rendered camera behavior needs live confirmation.

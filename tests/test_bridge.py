@@ -24,7 +24,7 @@ class BridgeTests(unittest.TestCase):
         l.globals().json_decode=lambda s:l.table_from(json.loads(s),recursive=True)
         l.execute('''
         helpers={table_to_json=json_encode,json_to_table=json_decode}
-        defines={direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3}}
+        defines={direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4}}
         events={};remote={add_interface=function(name, methods) api=methods end}
         script={active_mods={base='2.0.72',['factorio-runner']='0.1.0'},on_event=function(id,fn) events[id]=fn end}
         inv={valid=true,get_contents=function() return {{name='iron-plate',count=8}} end}
@@ -47,7 +47,7 @@ class BridgeTests(unittest.TestCase):
           prototype={collision_box={},collision_mask={}},update_selected_entity=function() end}
         prototypes={item={['stone-furnace']={place_result={name='stone-furnace',collision_box={left_top={x=-.9,y=-.9},right_bottom={x=.9,y=.9}}}}}}
         storage={runner={world_id='world-1234567890123456',character=char,modules={},owned={},receipts={},launches={}}}
-        game={tick=100,server_save=function() saved=true end}
+        game={connected_players={},tick=100,server_save=function() saved=true end}
         ''')
         l.execute((ROOT/'bridge/factorio-runner/control.lua').read_text())
         self.g=l.globals()
@@ -131,5 +131,128 @@ class BridgeTests(unittest.TestCase):
         reply=self.call('recipes',{'name':'gear'})
         self.assertTrue(reply['ok'],reply)
         self.assertEqual(reply['result'][0]['categories'],['crafting'])
+
+    def test_21_dry_entity_never_reads_removed_fluidbox(self):
+        self.lua.execute("""
+        script.active_mods.base='2.1.28';entity.fluids_count=0
+        setmetatable(entity,{__index=function(_,k)
+          if k=='fluidbox' then error('removed fluidbox') end
+        end})
+        """)
+        reply=self.call('inspect',{'name':'stone-furnace','position':{'x':2,'y':0}})
+        self.assertTrue(reply['ok'],reply)
+        self.assertNotIn('inspection_warnings',reply['result'])
+
+    def test_build_receipt_survives_optional_inspection_failure(self):
+        self.lua.execute("entity.get_recipe=function() error('telemetry unavailable') end")
+        args={'item':'stone-furnace','position':{'x':2,'y':0}}
+        reply=self.call('build',args)
+        self.assertTrue(reply['ok'],reply)
+        self.assertTrue(reply['result']['committed'])
+        self.assertIn('inspection_warnings',reply['result'])
+        self.assertEqual(self.call('build',args),reply)
+        self.assertEqual(self.g.consumed,1)
+
+    def test_technology_reads_prototype_effects(self):
+        self.lua.execute("""
+        force.technologies={automation=setmetatable({researched=false,enabled=true,
+        prerequisites={},research_unit_ingredients={},research_unit_count=10,
+        research_unit_energy=30,prototype={effects={{type='unlock-recipe',recipe='assembler'}}}},
+        {__index=function(_,k) error('Invalid technology member: '..k) end})}
+        """)
+        reply=self.call('technology',{'name':'automation'})
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result'][0]['effects'][0]['recipe'],'assembler')
+
+    def test_recipe_discovery_by_substring_and_product(self):
+        self.lua.execute("""
+        force.recipes={['wooden-chest']={enabled=true,category='crafting',energy=.5,
+          ingredients={},products={{name='wooden-chest',amount=1}}}}
+        """)
+        self.assertEqual(self.call('recipes',{'query':'chest'})['result'][0]['name'],'wooden-chest')
+        self.assertEqual(self.call('recipes',{'product':'wooden-chest'})['result'][0]['name'],'wooden-chest')
+
+    def test_pickup_partial_capacity_and_replay(self):
+        self.lua.execute("""
+        entity.name='item-on-ground';entity.type='item-entity';entity.position={x=0,y=0}
+        entity.stack={valid_for_read=true,name='coal',count=8}
+        char.item_pickup_distance=1;char.insert=function(stack) return 3 end
+        entity.destroy=function() error('Must retain remainder') end
+        """)
+        args={'name':'item-on-ground','position':{'x':0,'y':0}}
+        reply=self.call('pickup',args)
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result']['moved'],3)
+        self.assertEqual(self.g.entity.stack.count,5)
+        self.call('pickup',args)
+        self.assertEqual(self.g.entity.stack.count,5)
+
+    def test_pickup_rejects_out_of_reach(self):
+        self.lua.execute("entity.type='item-entity';char.item_pickup_distance=1")
+        self.assertFalse(self.call('pickup',{'name':'stone-furnace','position':{'x':2,'y':0}})['ok'])
+
+    def test_resources_exclude_uncharted_and_limit_nearest(self):
+        self.lua.execute("""
+        surface.find_entities_filtered=function()
+          local out={};for i=1,10 do out[i]={name='iron-ore',type='resource',amount=100,position={x=i,y=0}} end;return out
+        end
+        force.is_chunk_charted=function(surface,chunk) return chunk[1]==0 end
+        """)
+        reply=self.call('resources')['result']['resources']['iron-ore']
+        self.assertEqual(reply['amount'],1000)
+        self.assertEqual(len(reply['nearest']),5)
+        self.lua.execute('force.is_chunk_charted=function() return false end')
+        self.assertEqual(self.call('resources')['result']['resources'],{})
+
+    def test_follow_join_expiry_and_unfollow_never_control_ai(self):
+        self.lua.execute("""
+        defines.controllers={spectator=3,cutscene=4,character=1}
+        viewer={name='Ryan',index=1,connected=true,controller_type=1}
+        viewer.set_controller=function(spec)
+          assert(spec.type~=1,'Must not return to a human character')
+          viewer.controller_type=spec.type
+          if spec.waypoints then assert(spec.waypoints[1].target==char) end
+        end
+        viewer.exit_cutscene=function() viewer.controller_type=3 end
+        viewer.teleport=function() return true end
+        game.connected_players={viewer};game.get_player=function() return viewer end
+        events[4]({player_index=1})
+        """)
+        self.assertTrue(self.call('viewers')['result']['viewers'][0]['following'])
+        self.lua.execute('viewer.controller_type=3;game.tick=180;events[1]()')
+        self.assertTrue(self.call('viewers')['result']['viewers'][0]['following'])
+        self.assertTrue(self.call('unfollow')['ok'])
+        self.lua.execute('game.tick=300;events[1]()')
+        self.assertEqual(self.g.viewer.controller_type,3)
+        self.assertFalse(self.call('viewers')['result']['viewers'][0]['following'])
+        self.assertEqual(self.g.char.unit_number,1)
+
+    def test_job_carries_its_action_identity(self):
+        self.call('walk',{'position':{'x':1,'y':0}},ident='walk-001')
+        self.assertEqual(self.call('job')['result']['action_id'],'walk-001')
+
+    def test_21_fluid_storage_contents(self):
+        self.lua.execute("""
+        script.active_mods.base='2.1.28';entity.fluids_count=1
+        entity.get_fluid=function(index) return {name='water',amount=100} end
+        """)
+        reply=self.call('inspect',{'name':'stone-furnace','position':{'x':2,'y':0}})
+        self.assertEqual(reply['result']['fluids'][0]['fluid']['amount'],100)
+
+    def test_named_inventory_transfer_respects_partial_capacity(self):
+        self.lua.execute("""
+        inv.get_item_count=function() return 8 end;removed=0;refunded=0
+        inv.remove=function(stack) removed=stack.count;return stack.count end
+        inv.insert=function(stack) refunded=stack.count;return stack.count end
+        target={insert=function(stack) return 3 end}
+        entity.get_max_inventory_index=function() return 2 end
+        entity.get_inventory_name=function(i) if i==2 then return 'fuel' end end
+        entity.get_inventory=function(i) if i==2 then return target end end
+        """)
+        reply=self.call('transfer',{'name':'stone-furnace','position':{'x':2,'y':0},
+          'inventory':'fuel','direction':'insert','item':'coal','count':8})
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result']['moved'],3)
+        self.assertEqual(self.g.removed-self.g.refunded,3)
 
 if __name__=='__main__':unittest.main()

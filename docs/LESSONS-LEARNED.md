@@ -1,3 +1,12 @@
+> Revision 2 corrections (the original run notes are preserved below):
+> Factorio 2.1 removed LuaEntity.fluidbox; use fluids_count/get_fluid.
+> Technology effects belong to technology.prototype.effects.
+> Empty exact-name recipe searches do not prove no recipe exists; use query/product.
+> Inventory indices are entity-specific: use inspect's inventory names.
+> Drills output at drop_position. Collect ground items with pickup or route to a chest.
+> A failed inspection after a build does not mean the build failed. Revision 2 separates
+> committed mutations from optional telemetry and returns inspection_warnings.
+
 # Lessons Learned — Factorio Runner Autonomous Play
 
 Durable notes from autonomous play in this repo's isolated local world. These are

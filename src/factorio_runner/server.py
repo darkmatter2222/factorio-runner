@@ -20,15 +20,21 @@ def serve():
 
     @mcp.tool()
     def game_read(operation: str = 'observe', arguments: dict | None = None) -> dict:
-        """Read live game: hello, observe, scan, inspect, recipes, technology, job, modules, evidence, action_status, placement. Read the Factorio skill for argument shapes. Results are authoritative only at their returned tick."""
+        """Read live game: hello, observe, scan, inspect, recipes, technology, job, modules, evidence, action_status, placement, resources, viewers. Read the Factorio skill for argument shapes. Results are authoritative only at their returned tick."""
         if operation not in READS:raise ValueError('Read operation required')
         return {'data':Client().request(operation,arguments)}
 
     @mcp.tool()
     def game_action(operation: str, arguments: dict, action_id: str) -> dict:
-        """Guarded action: walk, mine, craft, build, transfer, set_recipe, research, rotate, launch, cancel, register_module, checkpoint. Stable unique action_id required. On timeout inspect action_status and retry only identical ID/arguments. Poll job after walk/mine; never assume submitted means complete."""
+        """Guarded action: walk, mine, craft, build, transfer, set_recipe, research, rotate, launch, cancel, register_module, checkpoint, pickup, follow, unfollow. Stable unique action_id required. On timeout inspect action_status and retry only identical ID/arguments. Poll job after walk/mine; never assume submitted means complete."""
         if operation not in ACTIONS:raise ValueError('Action operation required')
         return {'data':Client().request(operation,arguments,action_id)}
+
+    @mcp.tool()
+    def game_step(operation: str, arguments: dict, action_id: str) -> dict:
+        """Preferred gameplay action. Submit once, wait up to 40 seconds for walk/mine, return receipt, job and observation together. Running after timeout means keep polling, never resubmit under a new ID. Craft remains queued."""
+        from .steps import step
+        return step(operation, arguments, action_id)
 
     @mcp.tool()
     def wait_and_observe(seconds: float = 2) -> dict:

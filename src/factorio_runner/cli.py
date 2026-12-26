@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from .config import ROOT, initialize, load, write_json
 from .client import Client
-from .lifecycle import start, launch_viewer, viewer_arguments
+from .lifecycle import start, watch_world, viewer_arguments
 
 
 def setup():
@@ -29,10 +29,10 @@ def main():
         sub.add_parser(name)
     for name in ['follow','unfollow']:
         camera=sub.add_parser(name);camera.add_argument('--player')
-        if name=='follow':camera.add_argument('--seconds',type=int,default=86400)
     sub.add_parser('recall')
     m=sub.add_parser('remember');m.add_argument('key');m.add_argument('--value',required=True)
-    c=sub.add_parser('call');c.add_argument('operation');c.add_argument('--args',default='{}');c.add_argument('--id')
+    for command in ['call','step']:
+        c=sub.add_parser(command);c.add_argument('operation');c.add_argument('--args',default='{}');c.add_argument('--args-file');c.add_argument('--id')
     args=p.parse_args()
     try:
         if args.command=='mcp':
@@ -41,19 +41,24 @@ def main():
         if args.command=='init':out=initialize(binary=args.binary)
         elif args.command=='setup':out=setup()
         elif args.command=='start':out=start(watch=args.watch)
-        elif args.command=='watch':launch_viewer(ROOT,load());out={'steam_launch_requested':True}
+        elif args.command=='watch':out=watch_world()
         elif args.command=='viewer-command':
             cfg=load();out={'binary':cfg['binary'],'arguments':viewer_arguments(ROOT,cfg)}
         elif args.command in ('follow','unfollow'):
             from .viewer import set_follow
-            out=set_follow(player=args.player,follow=args.command=='follow',seconds=getattr(args,'seconds',86400))
+            out=set_follow(player=args.player,follow=args.command=='follow')
         elif args.command=='attach':out=Client().request('hello')
         elif args.command=='observe':out=Client().request('observe')
         elif args.command in ('recall','remember'):
             from .memory import Memory
             h=Client().request('hello');memory=Memory(ROOT)
             out=memory.get(h['world_id']) if args.command=='recall' else memory.put(h['world_id'],args.key,json.loads(args.value))
-        elif args.command=='call':out=Client().request(args.operation,json.loads(args.args),args.id)
+        elif args.command in ('call','step'):
+            values=json.loads(Path(args.args_file).read_text(encoding='utf-8') if args.args_file else args.args)
+            if args.command=='step':
+                from .steps import step
+                out=step(args.operation,values,args.id)
+            else:out=Client().request(args.operation,values,args.id)
         elif args.command=='prepare-goal':
             from .goals import prepare_verified
             out=prepare_verified()

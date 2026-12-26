@@ -3,9 +3,10 @@ from pathlib import Path
 import uuid
 from .config import ROOT, load
 from .rcon import Rcon
+from .locking import file_lock
 
-READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement'}
-ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint'}
+READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers'}
+ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint','pickup','follow','unfollow'}
 
 class Client:
     def __init__(self, root=ROOT):
@@ -26,12 +27,15 @@ class Client:
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
+            if result.get('bridge_revision') != 2:
+                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 2. Do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         log = self.root / 'runtime/events.jsonl'
         log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open('a', encoding='utf-8') as f:
-            f.write(json.dumps(dict(operation=operation, action_id=action_id, result=result)) + '\n')
+        with file_lock(self.root/'runtime/events.guard',timeout=10):
+            with log.open('a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(operation=operation, action_id=action_id, result=result)) + '\n')
         return result
 
     def bootstrap(self):

@@ -4,10 +4,10 @@ Implementation session: 2026-12-26.
 
 ## Executed in this development environment
 
-- Python standard-library test suite: **41 tests passed**, no skips with Lua test dependency installed.
+- Python standard-library test suite: **64 tests passed**, no skips with Lua test dependency installed.
 - Real Lua bridge parsed and executed in a Lua VM with mocked Factorio objects.
 - RCON socket tests used actual local TCP sockets and fragmented/multipart byte streams.
-- MCP stdio server started, initialized, and listed all nine tools through the MCP client.
+- MCP stdio server started, initialized, and listed all ten tools through the MCP client.
 - Calling an observation tool without installation/configuration returned a tool error.
 - Python modules compiled successfully.
 

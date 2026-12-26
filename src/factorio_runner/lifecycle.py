@@ -8,22 +8,22 @@ import socket
 import subprocess
 import time
 from .client import Client
+from .locking import file_lock, process_exists
+from .rcon import RconError
 from .config import ROOT, load, initialize, binary_version, write_json
 
 @contextmanager
 def start_lock(root):
-    lock = Path(root) / 'runtime/start.lock'
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        raise RuntimeError('Another startup owns runtime/start.lock. If startup crashed, confirm it stopped before removing the lock.')
-    try:
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
+    runtime=Path(root)/'runtime'
+    # Migration guard for the old PID-file lock: never take over an active legacy start.
+    with file_lock(runtime/'startup.guard'):
+        legacy=runtime/'start.lock'
+        if legacy.exists():
+            owner=legacy.read_text().strip()
+            if not owner.isdecimal() or process_exists(int(owner)):
+                raise RuntimeError('Legacy startup lock has a live or unknown owner; stop the old startup before retrying')
+            legacy.unlink()
         yield
-    finally:
-        lock.unlink(missing_ok=True)
 
 def reachable(cfg):
     try:
@@ -74,21 +74,24 @@ def readiness(client):
     for operation, arguments in [('observe', {}), ('scan', {'radius': 2}),
                                  ('recipes', {'name': 'iron-gear-wheel'}),
                                  ('technology', {'name': 'automation'}), ('evidence', {})]:
-        client.request(operation, arguments)
+        try:
+            client.request(operation, arguments)
+        except RconError as exc:
+            raise RuntimeError(f'Bridge readiness failed at {operation}: {exc}. Server was left running; fix/reload the bridge, do not reset the world.') from exc
     return hello
 
 
 def start(root=ROOT, watch=False):
     root = Path(root).resolve()
-    cfg = load(root) if (root / 'runner.local.json').exists() else initialize(root)
     with start_lock(root):
+        cfg = load(root) if (root / 'runner.local.json').exists() else initialize(root)
         client = Client(root)
         if reachable(cfg):
             # Occupied by wrong world/auth failure: fail; never replace or reset it.
             client.bootstrap()
             hello = readiness(client)
             if watch:
-                launch_viewer(root, cfg)
+                watch_world(root, cfg)
             return dict(state='attached', hello=hello)
         if binary_version(cfg['binary']) != cfg['game_version']:
             raise RuntimeError('Steam updated Factorio. Select the pinned version in Steam Betas or deliberately migrate after backing up runtime. Refusing automatic migration.')
@@ -121,9 +124,9 @@ def start(root=ROOT, watch=False):
                 # Save world identity immediately, before the agent starts.
                 client.request('checkpoint', action_id='startup-' + str(time.time_ns()))
                 if watch:
-                    launch_viewer(root, cfg)
+                    watch_world(root, cfg)
                 return dict(state='started', hello=hello)
-            except (OSError, RuntimeError) as exc:
+            except OSError as exc:
                 last_error = str(exc)
                 time.sleep(0.5)
         raise RuntimeError('Startup timed out; server may still be loading. Inspect runtime/server.log before retrying. ' + last_error)
@@ -148,3 +151,24 @@ def launch_viewer(root, cfg):
         raise RuntimeError('World is ready but Steam executable was not found. Start the Steam-installed Factorio binary with arguments from python runner.py viewer-command.')
     subprocess.Popen([steam, '-applaunch', '427520', *viewer_arguments(root, cfg)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def watch_world(root=ROOT, cfg=None, timeout=60):
+    cfg=cfg or load(root);client=Client(root)
+    client.request('hello')
+    status=client.request('viewers')
+    if not status['viewers']:
+        launch_viewer(root,cfg)
+    deadline=time.monotonic()+timeout
+    while True:
+        status=client.request('viewers')
+        viewers=status['viewers']
+        if viewers and all(v['following'] for v in viewers):
+            return {'viewer_connected':True,'mode':'spectator-follow','viewers':viewers}
+        if viewers:
+            for v in viewers:
+                if not v['following']:
+                    client.request('follow',{'player':v['name']},'viewer-follow-'+str(time.time_ns()))
+        if time.monotonic()>=deadline:
+            raise RuntimeError('Steam launch requested but follower join was not confirmed. World remains running. Check the viewer connection, then run python runner.py watch again.')
+        time.sleep(.5)

@@ -70,4 +70,26 @@ class LifecycleTests(unittest.TestCase):
         mods=json.loads((self.root/'runtime/mods/mod-list.json').read_text())['mods']
         self.assertFalse(next(m['enabled'] for m in mods if m['name']=='space-age'))
 
+    def test_readiness_names_the_failed_serializer(self):
+        from factorio_runner.rcon import RconError
+        def request(op,args=None):
+            if op=='technology':raise RconError('bad property')
+            return {}
+        self.client.request.side_effect=request
+        with self.assertRaisesRegex(RuntimeError,'readiness failed at technology'):
+            life.readiness(self.client)
+
+    def test_watch_reuses_connected_follower_without_launch(self):
+        self.client.request.side_effect=[{}, {'viewers':[{'following':True}]}, {'viewers':[{'following':True}]}]
+        with patch.object(life,'Client',return_value=self.client),patch.object(life,'launch_viewer') as launch:
+            self.assertTrue(life.watch_world(self.root,timeout=0)['viewer_connected'])
+            launch.assert_not_called()
+
+    def test_watch_requires_join_confirmation(self):
+        self.client.request.side_effect=[{}, {'viewers':[]}, {'viewers':[]}]
+        with patch.object(life,'Client',return_value=self.client),patch.object(life,'launch_viewer') as launch:
+            with self.assertRaisesRegex(RuntimeError,'join was not confirmed'):
+                life.watch_world(self.root,timeout=0)
+            launch.assert_called_once()
+
 if __name__=='__main__':unittest.main()

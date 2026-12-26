@@ -1,11 +1,15 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
+local REVISION = 2
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
-  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true}
+  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true}
 local function state()
   assert(storage.runner, 'World not initialized: use runner start')
-  return storage.runner
+  local s=storage.runner
+  s.followers=s.followers or {}
+  s.viewer_disabled=s.viewer_disabled or {}
+  return s
 end
 local function finite(n) return type(n)=='number' and n==n and math.abs(n)<1000000 end
 local function pos(p)
@@ -37,44 +41,84 @@ local function entity(a)
 end
 local function reachable(e) assert(actor().can_reach_entity(e),'Out of reach; walk closer first') end
 local function inventory(inv) return inv and inv.valid and inv.get_contents() or {} end
+local function reference(e)
+  return {name=e.name,type=e.type,position=e.position,unit_number=e.unit_number}
+end
 local function describe(e)
-  local v={name=e.name,type=e.type,position=e.position,direction=e.direction,
-    unit_number=e.unit_number,health=e.health,force=e.force.name,bounds=e.bounding_box}
+  local v=reference(e)
+  v.direction=e.direction;v.health=e.health;v.force=e.force.name;v.bounds=e.bounding_box
+  local warnings={}
+  local function capture(label,fn)
+    local ok,err=pcall(fn)
+    if not ok then warnings[#warnings+1]=label..': '..tostring(err) end
+  end
   if e.type=='resource' then v.amount=e.amount end
-  if e.type~='resource' and e.type~='tree' then
-    v.status=e.status; v.energy=e.energy;v.electric_network_id=e.electric_network_id
-    if defines.entity_status then for label,code in pairs(defines.entity_status) do if code==e.status then v.status_name=label;break end end end
-    if e.type=='inserter' then v.pickup_position=e.pickup_position;v.drop_position=e.drop_position end
-    if e.type=='electric-pole' and e.electric_network_statistics then
-      v.power_production=e.electric_network_statistics.input_counts
-      v.power_consumption=e.electric_network_statistics.output_counts
-    end
-    v.inventories={}
-    for i=1,e.get_max_inventory_index() do
-      local inv=e.get_inventory(i)
-      if inv then v.inventories[#v.inventories+1]={index=i,name=e.get_inventory_name(i),items=inventory(inv)} end
-    end
+  capture('status',function()
+    v.status=e.status;v.energy=e.energy;v.electric_network_id=e.electric_network_id
+    if defines.entity_status then for label,code in pairs(defines.entity_status) do
+      if code==e.status then v.status_name=label;break end
+    end end
+  end)
+  if e.type~='resource' and e.type~='tree' and e.type~='item-entity' then
+    capture('inventories',function()
+      v.inventories={}
+      for i=1,e.get_max_inventory_index() do
+        local inv=e.get_inventory(i)
+        if inv then v.inventories[#v.inventories+1]={index=i,name=e.get_inventory_name(i),items=inventory(inv)} end
+      end
+    end)
   end
-  if e.type=='assembling-machine' or e.type=='furnace' or e.type=='rocket-silo' then
-    local recipe=e.get_recipe(); v.recipe=recipe and recipe.name or nil
-    v.crafting_progress=e.crafting_progress
+  if e.type=='mining-drill' or e.type=='inserter' then
+    capture('output',function()
+      v.drop_position=e.drop_position
+      local target=e.drop_target;v.drop_target=target and reference(target) or nil
+      if e.type=='inserter' then v.pickup_position=e.pickup_position end
+      if e.type=='mining-drill' then
+        v.output_note='Mined items exit at drop_position. Inspect the receiver or use pickup for ground items; do not assume an internal output inventory.'
+      end
+    end)
   end
-  if e.fluidbox then
+  if e.type=='item-entity' then
+    capture('ground_stack',function()
+      local st=e.stack
+      if st.valid_for_read then v.stack={name=st.name,count=st.count,quality=st.quality.name} end
+    end)
+  end
+  if e.type=='electric-pole' then capture('power',function()
+    local stat=e.electric_network_statistics
+    if stat then v.power_production=stat.input_counts;v.power_consumption=stat.output_counts end
+  end) end
+  if e.type=='assembling-machine' or e.type=='furnace' or e.type=='rocket-silo' then capture('recipe',function()
+    local recipe=e.get_recipe();v.recipe=recipe and recipe.name or nil;v.crafting_progress=e.crafting_progress
+  end) end
+  capture('fluids',function()
     v.fluids={}
-    for i=1,#e.fluidbox do v.fluids[#v.fluids+1]={index=i,fluid=e.fluidbox[i]} end
-  end
-  if e.type=='transport-belt' or e.type=='underground-belt' or e.type=='splitter' then
+    if script.active_mods.base:match('^2%.1%.') then
+      for i=1,e.fluids_count do v.fluids[#v.fluids+1]={index=i,fluid=e.get_fluid(i)} end
+    else
+      local box=e.fluidbox
+      if box then for i=1,#box do v.fluids[#v.fluids+1]={index=i,fluid=box[i]} end end
+    end
+  end)
+  if e.type=='transport-belt' or e.type=='underground-belt' or e.type=='splitter' then capture('belts',function()
     v.lines={};v.connections={inputs={},outputs={}}
     local neighbours=e.belt_neighbours
     if neighbours then for _,kind in ipairs({'inputs','outputs'}) do
-      for _,n in pairs(neighbours[kind] or {}) do v.connections[kind][#v.connections[kind]+1]={name=n.name,unit_number=n.unit_number,position=n.position} end
+      for _,n in pairs(neighbours[kind] or {}) do v.connections[kind][#v.connections[kind]+1]=reference(n) end
     end end
     for i=1,e.get_max_transport_line_index() do
-      local line=e.get_transport_line(i)
-      v.lines[#v.lines+1]={index=i,items=line.get_contents()}
+      v.lines[#v.lines+1]={index=i,items=e.get_transport_line(i).get_contents()}
     end
-  end
+  end) end
+  if #warnings>0 then v.inspection_warnings=warnings end
   return v
+end
+local function committed(e)
+  -- Mutation success must not be reclassified as failure by optional telemetry.
+  local ok,result=pcall(describe,e)
+  if not ok then local err=tostring(result);result=reference(e);result.inspection_warnings={err} end
+  result.committed=true;result.tick=game.tick
+  return result
 end
 local function module_owner(e)
   for id,m in pairs(state().modules) do
@@ -105,11 +149,11 @@ local function hello()
   local s=state();local c=actor()
   assert(s.initialized~=false,'Bootstrap incomplete; inspect server log before recovery')
   return {protocol=PROTOCOL,world_id=s.world_id,game_version=script.active_mods.base,
-    bridge_version=script.active_mods['factorio-runner'],tick=game.tick,
+    bridge_version=script.active_mods['factorio-runner'],bridge_revision=REVISION,tick=game.tick,
     character=c.unit_number,surface=c.surface.name,force=c.force.name,
     rules='base-game, peaceful, bounded character actions, charted-map observations',
     capabilities={'observe','scan','inspect','placement','walk','mine','craft','build','transfer','set_recipe',
-      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status'}}
+      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status','pickup','resources','viewers','follow','unfollow'}}
 end
 local function recipe_categories(recipe)
   -- 2.1 removed category/additional_categories in favor of categories.
@@ -118,7 +162,42 @@ local function recipe_categories(recipe)
   for _,category in ipairs(recipe.additional_categories or {}) do result[#result+1]=category end
   return result
 end
+local function follow_player(p,force)
+  local s=state();local c=actor()
+  if not p.connected or s.viewer_disabled[p.index] then return end
+  if not force and s.followers[p.index]==c.unit_number and p.controller_type==defines.controllers.cutscene then return end
+  if p.controller_type==defines.controllers.cutscene then p.exit_cutscene() end
+  -- Detach the human avatar; the camera returns to spectator, never human control.
+  p.set_controller{type=defines.controllers.spectator}
+  p.teleport(c.position,c.surface)
+  p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=1,
+    waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=1}}}
+  s.followers[p.index]=c.unit_number;s.viewer_error=nil
+end
+local function viewer_status()
+  local s=state();local out={}
+  for _,p in pairs(game.connected_players) do
+    out[#out+1]={name=p.name,index=p.index,controller=p.controller_type,
+      following=s.followers[p.index]==actor().unit_number and p.controller_type==defines.controllers.cutscene,
+      ai_character=actor().unit_number,disabled=s.viewer_disabled[p.index] or false}
+  end
+  return {tick=game.tick,mode='spectator-follow',viewers=out,error=s.viewer_error}
+end
+local function viewer(a)
+  if a.player then local p=game.get_player(a.player);assert(p and p.connected,'Viewer not connected');return p end
+  assert(#game.connected_players==1,'Specify player when there are zero or multiple viewers')
+  return game.connected_players[1]
+end
 local handlers={}
+handlers.viewers=function() return viewer_status() end
+handlers.follow=function(a)
+  local p=viewer(a);state().viewer_disabled[p.index]=nil;follow_player(p,true);return viewer_status()
+end
+handlers.unfollow=function(a)
+  local p=viewer(a);local s=state();s.viewer_disabled[p.index]=true;s.followers[p.index]=nil
+  if p.controller_type==defines.controllers.cutscene then p.exit_cutscene() end
+  p.set_controller{type=defines.controllers.spectator};return viewer_status()
+end
 handlers.hello=function() return hello() end
 handlers.observe=function()
   local c=actor();local s=state()
@@ -168,10 +247,41 @@ handlers.scan=function(a)
     note='Only charted chunks; absent unexplored tiles are unknown. Pagination is live, not a frozen snapshot.'}
 end
 handlers.inspect=function(a) return describe(entity(a)) end
+handlers.pickup=function(a)
+  busy();local c=actor();local e=entity(a)
+  assert(e.type=='item-entity','Expected a ground item')
+  assert(distance(c.position,e.position)<=c.item_pickup_distance,'Ground item out of pickup reach; walk closer')
+  local st=e.stack;assert(st.valid_for_read,'Ground item no longer exists')
+  local item=st.name;local count=st.count
+  local moved=c.insert(st)
+  if moved==count then e.destroy() elseif moved>0 then st.count=count-moved end
+  return {committed=true,item=item,moved=moved,remaining=count-moved,tick=game.tick}
+end
+handlers.resources=function(a)
+  local c=actor();local center=pos(a.center or c.position)
+  local radius=integer(a.radius or 256,1,512);local groups={}
+  for _,e in pairs(c.surface.find_entities_filtered{type='resource',area={{center.x-radius,center.y-radius},{center.x+radius,center.y+radius}}}) do
+    if charted(e.position) and (not a.name or a.name==e.name) then
+      local g=groups[e.name] or {name=e.name,tiles=0,amount=0,bounds={e.position.x,e.position.y,e.position.x,e.position.y},nearest={}}
+      groups[e.name]=g;g.tiles=g.tiles+1;g.amount=g.amount+e.amount
+      local b=g.bounds;b[1]=math.min(b[1],e.position.x);b[2]=math.min(b[2],e.position.y);b[3]=math.max(b[3],e.position.x);b[4]=math.max(b[4],e.position.y)
+      local ref=reference(e);ref.amount=e.amount;ref.distance=distance(c.position,e.position)
+      g.nearest[#g.nearest+1]=ref
+      table.sort(g.nearest,function(x,y) return x.distance<y.distance end)
+      if #g.nearest>5 then table.remove(g.nearest) end
+    end
+  end
+  return {tick=game.tick,resources=groups,note='Charted resources only. Nearest is geometric distance, not proof of a reachable path. Bounds may include separate patches.'}
+end
 handlers.recipes=function(a)
   local c=actor();local out={}
   for name,r in pairs(c.force.recipes) do
-    if (not a.name or a.name==name) and (not a.enabled_only or r.enabled) then
+    local matches=(not a.name or a.name==name) and (not a.query or name:find(a.query,1,true))
+    if a.product then
+      local produces=false;for _,product in pairs(r.products) do if product.name==a.product then produces=true end end
+      matches=matches and produces
+    end
+    if matches and (not a.enabled_only or r.enabled) then
       out[#out+1]={name=name,enabled=r.enabled,categories=recipe_categories(r),energy=r.energy,
         ingredients=r.ingredients,products=r.products}
     end
@@ -186,13 +296,13 @@ handlers.technology=function(a)
       local prereqs={};for k,_ in pairs(t.prerequisites) do prereqs[#prereqs+1]=k end
       table.sort(prereqs)
       out[#out+1]={name=name,researched=t.researched,enabled=t.enabled,prerequisites=prereqs,
-        ingredients=t.research_unit_ingredients,count=t.research_unit_count,energy=t.research_unit_energy,effects=t.effects}
+        ingredients=t.research_unit_ingredients,count=t.research_unit_count,energy=t.research_unit_energy,effects=t.prototype.effects}
     end
   end
   table.sort(out,function(x,y) return x.name<y.name end)
   return out
 end
-handlers.job=function() local j=state().job;if not j then return {status='idle'} end;return {kind=j.kind,status=j.status,deadline=j.deadline,reason=j.reason,target=j.target,finished_tick=j.finished_tick} end
+handlers.job=function() local j=state().job;if not j then return {status='idle'} end;return {action_id=j.action_id,kind=j.kind,status=j.status,deadline=j.deadline,reason=j.reason,target=j.target,finished_tick=j.finished_tick} end
 handlers.cancel=function() if state().job and state().job.status=='running' then finish('cancelled','requested') end;return handlers.job() end
 handlers.walk=function(a)
   local c=actor(); local target=pos(a.position)
@@ -227,9 +337,17 @@ local function build_spec(a)
   assert(distance(c.position,p)<=c.build_distance,'Build is out of reach')
   local item=prototypes.item[a.item]
   assert(item and item.place_result,'Item must place an entity')
+  -- Match Factorio's placement grid before reach/protection checks and report it.
   local direction=integer(a.direction or 0,0,15)
   assert(direction%4==0,'Use cardinal directions: north=0, east=4, south=8, west=12')
-  local spec={name=item.place_result.name,position=p,direction=direction,force=c.force}
+  local w=item.place_result.tile_width;local h=item.place_result.tile_height
+  if direction==4 or direction==12 then w,h=h,w end
+  if w and h then
+    p.x=w%2==0 and math.floor(p.x+0.5) or math.floor(p.x)+0.5
+    p.y=h%2==0 and math.floor(p.y+0.5) or math.floor(p.y)+0.5
+    assert(distance(c.position,p)<=c.build_distance,'Snapped build is out of reach')
+  end
+  local spec={name=item.place_result.name,position=p,direction=direction,force=c.force.name}
   if a.belt_to_ground_type then
     assert(a.belt_to_ground_type=='input' or a.belt_to_ground_type=='output','Invalid underground belt endpoint')
     spec.type=a.belt_to_ground_type
@@ -254,12 +372,18 @@ handlers.build=function(a)
   local success,e=pcall(c.surface.create_entity,spec)
   if not success or not e then c.insert(stack);error('Placement failed; item refunded') end
   if e.unit_number then state().owned[e.unit_number]=true end
-  return describe(e)
+  return committed(e)
 end
 handlers.transfer=function(a)
   busy();local c=actor();local e=entity(a);reachable(e)
   assert(a.direction=='insert' or a.direction=='extract','Transfer direction must be insert/extract')
-  local inv=e.get_inventory(integer(a.inventory,1,e.get_max_inventory_index()))
+  local index=a.inventory
+  if type(index)=='string' then
+    local found=nil
+    for i=1,e.get_max_inventory_index() do if e.get_inventory_name(i)==index then found=i;break end end
+    assert(found,'Unknown inventory name; inspect entity first');index=found
+  end
+  local inv=e.get_inventory(integer(index,1,e.get_max_inventory_index()))
   assert(inv,'Inventory does not exist; inspect entity first')
   local main=c.get_main_inventory();local source,dest=main,inv
   if a.direction=='extract' then source,dest=inv,main end
@@ -279,7 +403,7 @@ handlers.set_recipe=function(a)
   assert(not e.get_recipe(),'Recipe already set: use a new unregistered machine for changes')
   e.set_recipe(a.recipe)
   local actual=e.get_recipe();assert(actual and actual.name==a.recipe,'Machine rejected recipe')
-  return describe(e)
+  return committed(e)
 end
 handlers.research=function(a)
   local f=actor().force;local t=f.technologies[a.technology]
@@ -292,7 +416,7 @@ handlers.rotate=function(a)
   local e=entity(a);reachable(e);editable(e)
   assert(state().owned[e.unit_number],'Only rotate runner-built entities')
   assert(e.rotate{reverse=a.reverse or false},'Entity cannot rotate')
-  return describe(e)
+  return committed(e)
 end
 handlers.launch=function(a)
   local e=entity(a);reachable(e)
@@ -371,6 +495,7 @@ remote.add_interface('factorio_runner',{request=function(raw)
     -- Keep all receipt IDs for the life of the save: never expire and replay old actions.
     s.receipts[q.id]={fingerprint=fingerprint,status='started',tick=game.tick}
     local success,value=pcall(fn,q.args or {})
+    if success and (q.op=='walk' or q.op=='mine') then s.job.action_id=q.id end
     s.receipts[q.id].status=success and 'done' or 'failed'
     if not success then s.receipts[q.id].error=tostring(value);error(value) end
     -- Snapshot result so asynchronous jobs cannot mutate historical receipts.
@@ -394,13 +519,19 @@ script.on_event(defines.events.on_tick,function()
     if s.job and s.job.status=='running' then finish('failed','character_dead') end
     return
   end
+  if game.tick%60==0 then
+    for _,p in pairs(game.connected_players) do
+      local ok,err=pcall(follow_player,p,false)
+      if not ok then s.viewer_error=tostring(err) end
+    end
+  end
   if game.tick%120==0 then local p=c.position;c.force.chart(c.surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}}) end
   local j=s.job;if not j or j.status~='running' then return end
   if game.tick>=j.deadline then finish(j.kind=='mine' and 'done' or 'blocked','time_budget');return end
   if j.kind=='mine' then
     if not j.entity.valid then finish('done','target_depleted');return end
     if not c.can_reach_entity(j.entity) then finish('blocked','out_of_reach');return end
-    c.update_selected_entity(j.target);c.mining_state={mining=true,position=j.target}
+    if c.selected~=j.entity then c.update_selected_entity(j.target) end;c.mining_state={mining=true,position=j.target}
   elseif j.kind=='walk' and j.path then
     local waypoint=j.path[j.waypoint]
     while waypoint and distance(c.position,waypoint.position)<0.3 do
@@ -422,4 +553,11 @@ script.on_event(defines.events.on_rocket_launched,function(event)
     s.launches[#s.launches+1]={tick=event.tick,silo=silo.unit_number,
       force=silo.force.name,surface=silo.surface.name,world_id=s.world_id}
   end
+end)
+
+script.on_event(defines.events.on_player_joined_game,function(event)
+  if not storage.runner then return end
+  local p=game.get_player(event.player_index)
+  local ok,err=pcall(follow_player,p,true)
+  if not ok then state().viewer_error=tostring(err) end
 end)
