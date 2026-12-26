@@ -1,27 +1,28 @@
-## Factorio operating layer (bridge revision 4)
+# Factorio player harness (bridge revision 5)
 
-This update addresses unproductive investigation loops, not just individual errors.
-Start with [the game index](docs/GAME_INDEX.md) and [the harness architecture](docs/HARNESS_ARCHITECTURE.md).
+Use `/goal forever goal.md` after the one-time upgrade below. The player now has typed
+game tools, persistent work orders with measured completion checks, material planning,
+bounded placement/approach helpers, OpenCode investigation budgets and a spectator
+status panel. Your uploaded session notes and existing world are preserved.
 
-- `python runner.py brief` / MCP `game_brief`: live state, known machine blockers,
-  stall advice and compact work-order/deferred-issue memory together.
-- Technology reads include the live trigger and missing prerequisites. Queueing a trigger
-  technology returns an explicit explanation instead of a generic rejected-research error.
-- Observe surfaces blockers such as a lab with no_power. Power is a science prerequisite,
-  not an assumed explanation for an uncredited craft-item trigger.
-- Step waits for crafting as well as walking/mining, reports pending/partial batches,
-  and never resubmits a timed-out job. Memory JSON supports `--value-file` on Windows.
-- The index routes the agent to focused production, power/research and recovery playbooks.
-  The goal preserves investigation budgets/deferred hypotheses through compaction.
+See [installation, architecture and validation limits](docs/PLAYER_HARNESS.md).
+With the goal and repository server safely stopped after a confirmed checkpoint:
 
-The stall detector is advisory and only runs on observations. It cannot interrupt model
-reasoning or count OpenCode source/web calls. A real host-level supervisor, deterministic
-multi-action work orders and a live-game regression suite remain explicit next layers.
-No 100x/1000x speedup or complete autonomous rocket run is claimed.
+```cmd
+git pull --ff-only origin main
+python -m pip install -e ".[mcp]"
+python runner.py setup
+```
 
-Validation: 77 local Python/Lua tests passed; compilation and MCP listing of 11 tools passed.
-Upgrade requires the usual checkpoint-confirmed server restart to load bridge revision 4.
-Stop/start the goal to load its edited prompt; keep the existing world and runtime files.
+Restart OpenCode 2.6.7, then `/goal forever goal.md`. Setup requires Node.js 24+ and
+preserves other providers, MCP servers and MasterGoal configuration. The agent starts
+the world and opens the follower viewer. `python runner.py follow --zoom 2` zooms in.
+
+The generation watchdog pauses overdue model requests for reconciliation; it does
+not restart a stopped goal. Real Steam rendering, OpenCode host behavior and a full
+rocket run remain live validation gates. This is not a guaranteed autonomous victory.
+
+The sections below record earlier revisions; revision 5 instructions take precedence.
 
 ## Adjustable follower zoom (bridge revision 3)
 

@@ -5,8 +5,8 @@ from .config import ROOT, load
 from .rcon import Rcon
 from .locking import file_lock
 
-READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers'}
-ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint','pickup','follow','unfollow'}
+READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers','entity','build_sites','spatial'}
+ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint','pickup','follow','unfollow','approach','announce'}
 
 class Client:
     def __init__(self, root=ROOT):
@@ -27,8 +27,8 @@ class Client:
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') != 4:
-                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 4. Do not reset the world.')
+            if result.get('bridge_revision') != 5:
+                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 5. Do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         if operation == 'observe':

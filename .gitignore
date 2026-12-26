@@ -31,3 +31,6 @@ runtime/viewer/*
 !runtime/server/factorio-previous.log
 !runtime/viewer/factorio-current.log
 !runtime/viewer/factorio-previous.log
+
+node_modules/
+*.factorio-backup

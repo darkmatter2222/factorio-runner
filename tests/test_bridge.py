@@ -55,6 +55,49 @@ class BridgeTests(unittest.TestCase):
     def call(self,op,args=None,ident='test',world='world-1234567890123456'):
         return json.loads(self.g.api.request(json.dumps({'op':op,'args':args or {},'id':ident,'world_id':world})))
 
+    def test_mining_typo_rejected_before_receipt(self):
+        reply=self.call('mine',{'name':'iron-ore','position':{'x':0,'y':0},'max_ticks':100})
+        self.assertFalse(reply['ok']);self.assertIn('Unknown mine argument',reply['error'])
+        self.assertTrue(self.call('action_status',{'id':'test'})['result']['unknown'])
+
+    def test_hud_merges_status_and_rate_limits_chat(self):
+        self.lua.execute("""
+        panel={};panel.add=function(spec)
+          panel.runner_status={add=function(spec) panel.runner_status.details={style={}};return panel.runner_status.details end}
+          return panel.runner_status
+        end
+        chats=0;viewer={gui={screen=panel},game_view_settings={},print=function() chats=chats+1 end}
+        game.connected_players={viewer}
+        """)
+        a=self.call('announce',{'objective':'Build power','action':'Supply coal','chat':True},'public-1')
+        self.assertTrue(a['ok'],a);self.assertNotIn('hud_error',a['result'])
+        self.lua.execute('game.tick=200')
+        self.call('announce',{'action':'Walking','chat':True},'public-2')
+        self.assertIn('Build power',self.g.panel.runner_status.details.caption)
+        self.assertEqual(self.g.chats,1)
+        self.lua.execute('game.tick=400')
+        self.call('announce',{'action':'Arrived','chat':True},'public-3')
+        self.assertEqual(self.g.chats,2)
+
+    def test_approach_in_reach_does_not_create_job(self):
+        self.lua.execute('entity.surface=surface')
+        reply=self.call('approach',{'unit_number':20})
+        self.assertTrue(reply['ok'],reply);self.assertTrue(reply['result']['already_in_reach'])
+        self.assertIsNone(self.g.storage.runner.job)
+
+    def test_build_sites_are_bounded_serializable_and_do_not_build(self):
+        reply=self.call('build_sites',{'item':'stone-furnace','radius':4})
+        self.assertTrue(reply['ok'],reply);self.assertEqual(len(reply['result']['sites']),8)
+        self.assertEqual(self.g.consumed,0)
+
+    def test_spatial_returns_actual_edges_and_missing_metadata_warning(self):
+        self.lua.execute("entity.surface=surface;script.active_mods.base='2.1.28';entity.fluidbox_neighbours={{entity}}")
+        reply=self.call('spatial',{'entities':[{'unit_number':20}]})
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result']['edges'][0]['kind'],'fluid')
+        self.lua.execute('entity.fluidbox_neighbours=nil')
+        self.assertEqual(len(self.call('spatial',{'entities':[{'unit_number':20}]})['result']['warnings']),1)
+
     def test_wrong_world_cannot_mutate(self):
         self.assertFalse(self.call('craft',{'recipe':'gear','count':2},world='other')['ok'])
         self.assertEqual(self.g.crafted,0)

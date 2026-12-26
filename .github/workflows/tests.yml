@@ -15,3 +15,20 @@ jobs:
       - run: python -m pip install -e ".[test,mcp]"
       - run: python -m unittest discover -s tests -v
       - run: python -m compileall -q src tools runner.py
+
+  player-plugin:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .opencode/plugins/factorio-player
+      - run: npm run check
+        working-directory: .opencode/plugins/factorio-player
+      - run: npm test
+        working-directory: .opencode/plugins/factorio-player

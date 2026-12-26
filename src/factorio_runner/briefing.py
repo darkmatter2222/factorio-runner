@@ -18,6 +18,7 @@ def briefing(root=ROOT):
         if key in notes:
             if len(json.dumps(notes[key]))<=4000:selected[key]=notes[key]
             else:selected[key]={'omitted':'Record exceeds compact briefing budget; replace with a concise note.'}
-    return {'live':observation,'intent_not_evidence':selected,
+    from .orders import order_summary
+    return {'work_orders':order_summary(root,hello['world_id']),'live':observation,'intent_not_evidence':selected,
             'playbook_index':'docs/GAME_INDEX.md',
             'next':'Choose one measurable work order. Resolve an actionable prerequisite before reopening a deferred theory.'}

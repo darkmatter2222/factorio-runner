@@ -1,10 +1,22 @@
 {
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "factorio",
   "mcp": {
-    "factorio": {
-      "type": "local",
-      "command": ["python", "runner.py", "mcp"],
-      "enabled": true,
-      "timeout": 180000
+    "servers": {
+      "factorio": {
+        "type": "local",
+        "command": [
+          "python",
+          "runner.py",
+          "mcp"
+        ],
+        "codemode": false,
+        "protocol": "legacy",
+        "timeout": {
+          "startup": 30000,
+          "execution": 180000
+        }
+      }
     }
   }
 }

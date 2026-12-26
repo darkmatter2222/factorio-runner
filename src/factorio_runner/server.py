@@ -11,7 +11,21 @@ from .planning import production, layout, map_svg
 
 def serve():
     from mcp.server.fastmcp import FastMCP
-    mcp=FastMCP('factorio-runner')
+    class StrictGameMCP(FastMCP):
+        async def list_tools(self):
+            entries=await super().list_tools()
+            for tool in entries:tool.inputSchema['additionalProperties']=False
+            return entries
+
+        async def call_tool(self,name,arguments):
+            entries=await self.list_tools()
+            entry=next((t for t in entries if t.name==name),None)
+            if entry:
+                unknown=set(arguments)-set(entry.inputSchema.get('properties',{}))
+                if unknown:raise ValueError('Unknown '+name+' argument(s): '+', '.join(sorted(unknown)))
+            return await super().call_tool(name,arguments)
+
+    mcp=StrictGameMCP('factorio-runner')
 
     @mcp.tool()
     def ensure_world_running(open_steam: bool = True) -> dict:
@@ -82,4 +96,6 @@ def serve():
         return {'path':str(path),'tick':scan['tick'],'truncated':scan.get('next_offset') is not None,
                 'note':'Entity centers only; request paginated scans for full detail.'}
 
+    from .player_tools import register
+    register(mcp)
     mcp.run(transport='stdio')

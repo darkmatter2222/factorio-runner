@@ -1,13 +1,15 @@
 # Launch rockets and keep improving the factory
 
+[factorio-player]
+
 Run this peaceful base-game world autonomously through `/goal forever goal.md`.
 The Steam viewer must follow the AI character for the livestream. MasterGoal is the
 only continuation loop. Make measured game progress, then choose the next useful task.
 
 ## Start once, resume intelligently
 
-Read AGENTS.md, the Factorio skill and docs/GAME_INDEX.md once per fresh context. Run `python runner.py start`,
-then explicitly `python runner.py watch`. This resumes/creates the isolated world and
+Use the factorio player agent and load the Factorio skill once per fresh context. Call
+`ensure_world_running(open_steam=true)`; it performs startup and the watch connection. This resumes/creates the isolated world and
 confirms a connected spectator following the AI. Never repeat startup on every turn.
 Read game_brief (CLI: `python runner.py brief`); reconcile outstanding jobs/receipts before acting. Verify actual
 movement with a short useful walk and changed coordinates. A camera connection is not
@@ -15,7 +17,7 @@ proof of rendered video. Keep playing with visible walking, mining and building.
 
 ## Action loop
 
-Choose ONE measurable next objective. Prefer `game_step` (CLI: `python runner.py step`)
+Choose ONE measurable next objective. Prefer typed game tools and `game_execute_order` with measured postconditions
 for actions: it waits for bounded walk/mine/craft jobs and returns inventory/position together.
 Use stable action IDs; persist intended ID/arguments before mutation. On timeout query
 `action_status` and `job`; replay only identical ID/arguments. A running job is not failure.

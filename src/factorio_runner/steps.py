@@ -12,7 +12,7 @@ def step(operation, arguments, action_id, timeout=40, client=None):
     receipt = client.request(operation, arguments, action_id)
     deadline = time.monotonic() + timeout
     job = None
-    while operation in ('walk', 'mine'):
+    while operation in ('walk', 'mine', 'approach'):
         job = client.request('job')
         if job.get('action_id') != action_id:
             break  # Never confuse a later job with the replayed action.

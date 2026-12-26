@@ -5,14 +5,14 @@ description: Start Steam Factorio, control the runner character, observe product
 
 # Game knowledge
 
-Use docs/GAME_INDEX.md to select a focused playbook. `game_brief` / `python runner.py brief`
+Use the gameplay procedure below; docs/GAME_INDEX.md is the human/repair reference. `game_brief` / `python runner.py brief`
 combines version-checked live state, known machine blockers, stall advice and compact intent.
 Technology returns research_mode, trigger and missing_prerequisites; use these before web
 search. A no_power lab blocks science work, not necessarily a craft-item trigger.
 
 # Startup
 
-Run `python runner.py start`, then explicitly `python runner.py watch` once per session.
+Call ensure_world_running(open_steam=true) once per session (CLI equivalents: start then watch).
 Start preserves the existing world; watch launches Steam only if no viewer is connected,
 waits for the viewer to join, and verifies spectator-follow mode. The bridge automatically
 follows the AI on join and renews the camera after cutscene expiry. Human viewers never
@@ -29,7 +29,7 @@ coordinates, and proceed. API confirmation does not prove the video rendered on 
 
 # CLI fallback (no package installation required)
 
-If MCP tools are not registered, use OpenCode's shell tool. The standard-library CLI
+If MCP tools are not registered, report the setup blocker. A human or explicitly selected repair agent can use the shell fallback. The standard-library CLI
 has the same bridge and guards and can run the entire goal without installing MCP:
 
 ```sh
@@ -78,7 +78,8 @@ No pixel vision is needed. render_map writes a schematic; structured reads work 
 
 # Actions
 
-Prefer game_step(operation, arguments, action_id), or CLI `step`, to submit once and
+In player mode prefer typed game_walk/mine/craft/build/transfer tools and game_execute_order.
+Repair/CLI users can use game_step(operation, arguments, action_id), or CLI `step`, to submit once and
 wait up to 40 seconds for walk/mine/craft, returning job plus observation. Check returned
 status; a deadline leaves the job running and does not cancel it. Check craft_pending and receipt.partial before dependent crafts. game_action is available for nonblocking use. IDs must be stable and unique per intent,
 e.g. `iron-cell-01/furnace/build`. Record intended IDs/args with remember before issuing them.
@@ -144,3 +145,25 @@ requested, execute `python runner.py prepare-goal`, then `/goal start goals/acti
 Preparation captures a fresh baseline and locks the live-query verifier and dependencies.
 Do not substitute a local "done" flag or a prior launch. /goal forever ignores contracts
 as executable checks, so use finite mode when host-enforced completion is required.
+
+# Persistent execution
+
+Use game_material_plan for dependency costs and reservations; it uses live recipes.
+Use game_build_sites for bounded placement search. game_approach walks to a reachable
+edge of a machine; do not target its occupied center. game_spatial returns actual
+belt/fluid adjacency when available; missing metadata is unknown, not disconnected.
+
+A work order has one immutable ID, objective, actions [{operation,arguments}] and
+checks. Inventory check: {kind:"inventory",item:"iron-plate",minimum:20}; technology:
+{kind:"technology",name:"automation"}; entity: {kind:"entity",entity:{unit_number:19},
+status:"working"}. Use game_resume_order(order_id) to resume persisted waiting work; game_brief lists recent orders. Never change its
+specification or create a second order while one is active. Blocked orders require
+receipt reconciliation and a corrected new plan; cancellation does not undo work.
+game_supply_machine and game_collect_machine combine approach, transfer and receipt
+quantity verification. A supplied machine is not necessarily producing: inspect
+status and measure output. Short transfers remain blocked rather than silently passing.
+
+Publish game_public_status at task changes: public objective, current action, concrete
+blocker and measured outcome. The spectator panel remains available during follow mode.
+No hidden reasoning belongs in commentary. Use research, checkpoint, register_module
+and cancel typed tools as appropriate. Stop means cancel + checkpoint, not kill servers.

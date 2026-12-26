@@ -1,9 +1,9 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 4
+local REVISION = 5
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
-  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true}
+  technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true}
 local function state()
   assert(storage.runner, 'World not initialized: use runner start')
   local s=storage.runner
@@ -32,7 +32,14 @@ local function charted(p)
   return c.force.is_chunk_charted(c.surface, {math.floor(p.x/32),math.floor(p.y/32)})
 end
 local function entity(a)
-  local c=actor(); local p=pos(a.position)
+  local c=actor()
+  if a.unit_number and not a.position then
+    local found=game.get_entity_by_unit_number(integer(a.unit_number,1,1000000000))
+    assert(found and found.valid and found.surface==c.surface and charted(found.position),'Entity unavailable or uncharted')
+    if a.name then assert(found.name==a.name,'Entity identity changed') end
+    return found
+  end
+  local p=pos(a.position)
   assert(charted(p),'Unexplored position')
   assert(type(a.name)=='string','Expected entity name is required')
   local e=c.surface.find_entity(a.name,p)
@@ -154,7 +161,7 @@ local function hello()
     character=c.unit_number,surface=c.surface.name,force=c.force.name,
     rules='base-game, peaceful, bounded character actions, charted-map observations',
     capabilities={'observe','scan','inspect','placement','walk','mine','craft','build','transfer','set_recipe',
-      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status','pickup','resources','viewers','follow','unfollow'}}
+      'research','rotate','launch','recipes','technology','job','cancel','modules','register_module','evidence','checkpoint','action_status','pickup','resources','viewers','follow','unfollow','entity','build_sites','spatial','approach','announce'}}
 end
 local function recipe_categories(recipe)
   -- 2.1 removed category/additional_categories in favor of categories.
@@ -162,6 +169,29 @@ local function recipe_categories(recipe)
   local result={recipe.category}
   for _,category in ipairs(recipe.additional_categories or {}) do result[#result+1]=category end
   return result
+end
+local function update_hud(p)
+  local s=state();local c=actor()
+  local root=p.gui.screen
+  local frame=root.runner_status
+  if not frame then
+    frame=root.add{type='frame',name='runner_status',caption='Factorio AI',direction='vertical'}
+    frame.location={x=16,y=64}
+    local label=frame.add{type='label',name='details',caption=''}
+    label.style.single_line=false;label.style.maximal_width=420
+  end
+  local n=s.narration or {}
+  local job=s.job
+  frame.details.caption='Objective: '..(n.objective or 'Preparing the next work order')..
+    '\nAction: '..(n.action or 'Observing the factory')..
+    '\nBlocker: '..(n.blocker or 'None reported')..
+    '\nOutcome: '..(n.outcome or 'Awaiting live evidence')..
+    '\nCharacter: '..string.format('%.1f, %.1f',c.position.x,c.position.y)..
+    '\nJob: '..(job and (job.kind..' / '..job.status) or 'idle')..
+    '\nResearch: '..(c.force.current_research and c.force.current_research.name or 'none selected')
+  p.game_view_settings.show_entity_info=true
+  p.game_view_settings.show_research_info=true
+  p.game_view_settings.show_minimap=true
 end
 local function follow_player(p,force)
   local s=state();local c=actor()
@@ -191,6 +221,26 @@ local function viewer(a)
   return game.connected_players[1]
 end
 local handlers={}
+handlers.announce=function(a)
+  local s=state();local n=s.narration or {}
+  for _,key in ipairs({'objective','action','blocker','outcome'}) do
+    local value=a[key]
+    assert(value==nil or (type(value)=='string' and #value<=240),'Public status fields must be <=240 bytes')
+    if value then n[key]=value:gsub('[%c%[%]]',' ') end
+  end
+  s.narration=n
+  local chat_due=a.chat and (not s.last_chat_tick or game.tick-s.last_chat_tick>=300)
+  for _,p in pairs(game.connected_players) do
+    local ok,err=pcall(update_hud,p);if not ok then s.hud_error=tostring(err) end
+    if chat_due then
+      p.print('[AI] '..(n.action or n.objective or 'Status updated'))
+    end
+  end
+  if chat_due then s.last_chat_tick=game.tick end
+  return {published=true,tick=game.tick,status=n,hud_error=s.hud_error}
+end
+handlers.entity=function(a) return describe(entity(a)) end
+
 handlers.viewers=function() return viewer_status() end
 handlers.follow=function(a)
   local p=viewer(a);local s=state()
@@ -358,6 +408,27 @@ handlers.walk=function(a)
     force=c.force,radius=0.5,entity_to_ignore=c,can_open_gates=true}
   return j
 end
+handlers.approach=function(a)
+  local c=actor();local e=entity(a)
+  if c.can_reach_entity(e) then return {status='done',already_in_reach=true,tick=game.tick} end
+  local b=e.bounding_box;local candidates={}
+  for x=math.floor(b.left_top.x)-1,math.ceil(b.right_bottom.x)+1 do
+    for _,y in ipairs({math.floor(b.left_top.y)-1,math.ceil(b.right_bottom.y)+1}) do
+      local p={x=x+0.5,y=y+0.5}
+      if c.surface.can_place_entity{name='character',position=p,force=c.force} then candidates[#candidates+1]=p end
+    end
+  end
+  for y=math.floor(b.left_top.y),math.ceil(b.right_bottom.y) do
+    for _,x in ipairs({math.floor(b.left_top.x)-1,math.ceil(b.right_bottom.x)+1}) do
+      local p={x=x+0.5,y=y+0.5}
+      if c.surface.can_place_entity{name='character',position=p,force=c.force} then candidates[#candidates+1]=p end
+    end
+  end
+  table.sort(candidates,function(x,y) return distance(c.position,x)<distance(c.position,y) end)
+  local attempt=integer(a.attempt or 0,0,15)
+  assert(candidates[attempt+1],'No free approach candidate; inspect obstacles')
+  return handlers.walk{position=candidates[attempt+1],max_ticks=a.max_ticks}
+end
 handlers.mine=function(a)
   local c=actor();local e=entity(a);reachable(e);editable(e)
   assert(e.type=='resource' or e.type=='tree' or e.type=='simple-entity' or state().owned[e.unit_number],
@@ -406,6 +477,42 @@ end
 handlers.placement=function(a)
   local spec=build_spec(a)
   return {can_place=actor().surface.can_place_entity(spec),spec=spec,tick=game.tick}
+end
+handlers.build_sites=function(a)
+  local c=actor();local center=pos(a.center or c.position)
+  local radius=integer(a.radius or 4,1,8);local found={};local seen={}
+  for x=math.floor(center.x-radius),math.floor(center.x+radius) do
+    for y=math.floor(center.y-radius),math.floor(center.y+radius) do
+      local ok,spec=pcall(build_spec,{item=a.item,position={x=x,y=y},direction=a.direction})
+      if ok and c.surface.can_place_entity(spec) then
+        local key=spec.position.x..','..spec.position.y
+        if not seen[key] then seen[key]=true;found[#found+1]=spec end
+      end
+    end
+  end
+  table.sort(found,function(x,y) return distance(center,x.position)<distance(center,y.position) end)
+  while #found>8 do table.remove(found) end
+  return {tick=game.tick,sites=found,note='Reachable build-distance candidates, not reserved. Recheck before construction.'}
+end
+handlers.spatial=function(a)
+  assert(type(a.entities)=='table' and #a.entities<=64,'Provide at most 64 entity references')
+  local nodes={};local edges={};local warnings={}
+  for _,ref in ipairs(a.entities) do
+    local e=entity(ref);nodes[#nodes+1]=describe(e)
+    local ok,err=pcall(function()
+      if script.active_mods.base:match('^2%.1%.') then
+        for index,neighbours in pairs(e.fluidbox_neighbours) do
+          for _,n in pairs(neighbours) do edges[#edges+1]={kind='fluid',source=e.unit_number,target=n.unit_number,fluidbox=index} end
+        end
+      end
+      if e.type=='transport-belt' or e.type=='underground-belt' or e.type=='splitter' then
+        for _,n in pairs(e.belt_neighbours.outputs or {}) do edges[#edges+1]={kind='belt',source=e.unit_number,target=n.unit_number} end
+      end
+    end)
+    if not ok then warnings[#warnings+1]={entity=e.unit_number,error=tostring(err)} end
+  end
+  return {tick=game.tick,nodes=nodes,edges=edges,warnings=warnings,
+    note='Observed fluid/belt edges and per-node electric_network_id. Equal electric network IDs do not prove adequate generation. No inferred proximity connections.'}
 end
 handlers.build=function(a)
   busy();local c=actor();local spec=build_spec(a)
@@ -522,6 +629,22 @@ local function bootstrap(world)
   force.chart(surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}})
   return hello()
 end
+local argument_names={
+ hello='',observe='',scan='center radius offset limit name type tiles',inspect='name position unit_number',
+ entity='name position unit_number',resources='center radius name',recipes='name query product enabled_only',
+ technology='name',job='',modules='',evidence='',viewers='',action_status='id',
+ walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks',
+ craft='recipe count',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
+ build_sites='item center radius direction',spatial='entities',
+ transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
+ research='technology',rotate='name position unit_number reverse',launch='name position unit_number',cancel='',
+ register_module='id purpose bounds entities depends_on ports',checkpoint='',follow='player zoom',unfollow='player',
+ pickup='name position unit_number',announce='objective action blocker outcome chat'}
+local function validate_arguments(op,args)
+  assert(type(args)=='table','Arguments must be an object')
+  local allowed={};for key in (argument_names[op] or ''):gmatch('%S+') do allowed[key]=true end
+  for key,_ in pairs(args) do assert(allowed[key], 'Unknown '..op..' argument: '..tostring(key)..'. Allowed: '..(argument_names[op] or '')) end
+end
 remote.add_interface('factorio_runner',{request=function(raw)
   local ok,result=pcall(function()
     assert(type(raw)=='string' and #raw<=65536,'Request exceeds 64 KB')
@@ -529,6 +652,7 @@ remote.add_interface('factorio_runner',{request=function(raw)
     if q.op=='bootstrap' then return bootstrap(q.world_id) end
     local s=state();assert(q.world_id==s.world_id,'Wrong world identity')
     local fn=handlers[q.op];assert(fn,'Unsupported operation')
+    validate_arguments(q.op,q.args or {})
     if reads[q.op] then return fn(q.args or {}) end
     assert(type(q.id)=='string' and #q.id>0 and #q.id<=128,'Stable action ID required')
     local fingerprint=helpers.table_to_json({op=q.op,args=q.args or {}})
@@ -541,7 +665,7 @@ remote.add_interface('factorio_runner',{request=function(raw)
     -- Keep all receipt IDs for the life of the save: never expire and replay old actions.
     s.receipts[q.id]={fingerprint=fingerprint,status='started',tick=game.tick}
     local success,value=pcall(fn,q.args or {})
-    if success and (q.op=='walk' or q.op=='mine') then s.job.action_id=q.id end
+    if success and (q.op=='walk' or q.op=='mine' or (q.op=='approach' and not value.already_in_reach)) then s.job.action_id=q.id end
     s.receipts[q.id].status=success and 'done' or 'failed'
     if not success then s.receipts[q.id].error=tostring(value);error(value) end
     -- Snapshot result so asynchronous jobs cannot mutate historical receipts.
@@ -569,6 +693,7 @@ script.on_event(defines.events.on_tick,function()
     for _,p in pairs(game.connected_players) do
       local ok,err=pcall(follow_player,p,false)
       if not ok then s.viewer_error=tostring(err) end
+      local hud_ok,hud_err=pcall(update_hud,p);if not hud_ok then s.hud_error=tostring(hud_err) end
     end
   end
   if game.tick%120==0 then local p=c.position;c.force.chart(c.surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}}) end

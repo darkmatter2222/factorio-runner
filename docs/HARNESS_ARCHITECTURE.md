@@ -1,3 +1,8 @@
+# Revision 5 implementation
+
+See [the player harness](PLAYER_HARNESS.md) for implemented controls and remaining live gates.
+The roadmap below records the revision 4 design baseline.
+
 # From coding assistant to Factorio controller
 
 ## Current boundary

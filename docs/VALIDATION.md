@@ -1,3 +1,12 @@
+# Revision 5 validation
+
+Local validation: 96 Python/Lua/MCP tests and 7 Node plugin tests passed.
+TypeScript SDK type-check and Python compilation passed; 34 MCP tools registered.
+No real Factorio engine or Steam viewer was available for live testing.
+
+See [PLAYER_HARNESS.md](PLAYER_HARNESS.md) for the new regression coverage and live gates.
+Earlier validation records below remain historical; no live rocket run is claimed.
+
 # Validation and remaining acceptance gates
 
 Implementation session: 2026-12-26.

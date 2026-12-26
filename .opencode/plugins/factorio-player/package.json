@@ -1,0 +1,19 @@
+{
+  "name": "factorio-player",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@opencode/plugin": "2.6.7",
+    "jsonc-parser": "3.3.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "24.10.1"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test ../../../tests/opencode/*.test.mjs"
+  }
+}
