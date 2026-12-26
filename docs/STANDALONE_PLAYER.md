@@ -270,3 +270,28 @@ This performs real movement/mining on the nearest charted matching resource and 
 its result in runtime/live-controller-smoke.json. It refuses to replace active controller
 work and requests a checkpoint afterward. It is a targeted reach/mining check, not proof
 that every production mechanic or the entire rocket objective is correct.
+
+
+## Restart a running older bridge
+
+An updated file cannot replace Lua code already loaded by Factorio. Stop the player and
+close the old Factorio viewer (Steam itself may remain open), then run:
+
+```cmd
+git pull --ff-only origin main
+python runner.py restart
+play.cmd
+```
+
+Restart verifies the recorded server PID's executable, `--start-server` mode and exact
+repo config path, then checks the live world/protocol/game version without requiring the
+new bridge revision. It requests a uniquely named checkpoint and waits for its save log
+completion and ZIP archive before stopping the verified process. On Windows it holds a
+process handle and rechecks identity before termination; the completed checkpoint is
+explicitly selected for the replacement server. Other Factorio sessions are not selected
+by process name. Missing ownership, failed checkpoint or changed identity aborts shutdown.
+The player must be stopped so restart can acquire the controller lease.
+
+`restart` starts the headless server without reopening Steam. `play.cmd` reopens the viewer
+and resumes normal execution. This code has automated process/checkpoint orchestration
+tests; it has not been executed on the user's Windows machine from this environment.

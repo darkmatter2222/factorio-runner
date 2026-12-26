@@ -5,7 +5,9 @@ OpenCode, MasterGoal, Node and MCP are optional for this path. Qwen4-35B-A3B cho
 objectives; a persistent controller handles navigation, executable skills and recovery
 while the model is thinking. Steam remains the visible follower client.
 
-Stop the old goal loop before switching, then:
+Stop the old goal loop before switching. If a server is already running an older bridge,
+close the Factorio viewer and run `python runner.py restart` after pulling; this checkpoints
+and restarts only the verified repo server. Then launch the player:
 
 ```cmd
 git pull --ff-only origin main

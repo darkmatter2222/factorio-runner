@@ -24,6 +24,7 @@ def main():
     play.add_argument('--json-logs',action='store_true',help='Emit JSON console events instead of readable logs')
     play.add_argument('--check',action='store_true',help='Probe model and structured decisions without starting Factorio')
     control=sub.add_parser('control');control.add_argument('action',choices=['status','pause','resume','stop','cancel'])
+    sub.add_parser('restart',help='Checkpoint and restart only this repo owned headless server')
     s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
     for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor','brief']:
         sub.add_parser(name)
@@ -48,6 +49,12 @@ def main():
             out=send_control(args.action)
         elif args.command=='init':out=initialize(binary=args.binary)
         elif args.command=='setup':out=setup()
+        elif args.command=='restart':
+            from .restart import restart
+            from .autonomy.diagnostics import RunLog
+            log=RunLog(ROOT)
+            try:out=restart(emit=log.emit)
+            finally:log.close()
         elif args.command=='start':out=start(watch=args.watch)
         elif args.command=='watch':out=watch_world()
         elif args.command=='viewer-command':

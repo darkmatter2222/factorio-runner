@@ -35,7 +35,7 @@ class Client:
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
             if result.get('bridge_revision') != 8:
-                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 8. Do not reset the world.')
+                raise RuntimeError('Running bridge is outdated. Close the old Factorio viewer, run python runner.py restart, then play.cmd to load revision 8. Restart verifies ownership and checkpoints first; do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         if operation == 'observe' and not self.controller:

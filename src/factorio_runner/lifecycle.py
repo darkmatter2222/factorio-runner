@@ -81,7 +81,7 @@ def readiness(client):
     return hello
 
 
-def start(root=ROOT, watch=False, controller=False):
+def start(root=ROOT, watch=False, controller=False, save_path=None):
     root = Path(root).resolve()
     with start_lock(root):
         cfg = load(root) if (root / 'runner.local.json').exists() else initialize(root)
@@ -104,7 +104,11 @@ def start(root=ROOT, watch=False, controller=False):
                     '--map-gen-settings', str(root / 'runtime/map-gen.json')], stdout=log,
                     stderr=subprocess.STDOUT, timeout=120, check=True)
         # Latest autosave resumes progress. Never silently falls back if latest is corrupt.
-        selected = max(saves.glob('*.zip'), key=lambda p: p.stat().st_mtime_ns)
+        if save_path is not None:
+            selected=Path(save_path).resolve()
+            if selected.parent!=saves.resolve() or selected.suffix!='.zip' or not selected.is_file():
+                raise RuntimeError('Explicit restart save must exist in this repo server saves directory')
+        else:selected = max(saves.glob('*.zip'), key=lambda p: p.stat().st_mtime_ns)
         password = (root / 'runtime/rcon-password.txt').read_text().strip()
         cmd = base_command(root, cfg) + ['--start-server', str(selected),
             '--bind', f"{cfg['host']}:{cfg['game_port']}", '--rcon-bind', f"{cfg['host']}:{cfg['rcon_port']}",

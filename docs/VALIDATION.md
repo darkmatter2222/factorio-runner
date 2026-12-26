@@ -1,3 +1,13 @@
+# Owned-server restart
+
+189 Python/Lua/MCP tests, Python compilation and restart CLI help passed. Eight new tests
+cover exact server-process identity (including viewer/wrong-executable rejection), active
+controller exclusion, wrong-world refusal, failed-checkpoint refusal, explicit completed
+save selection, named-save completion and rejection of stale completion logs. Process
+termination and startup are mocked; actual Windows shutdown has not been exercised here.
+No bridge revision change in this update. The restart command loads the already-shipped
+revision 8 from disk after checkpointing the verified older server.
+
 # Bridge revision 8: reach, interaction and recovery audit
 
 181 Python/Lua/MCP tests and Python compilation passed. New cross-layer tests run the
