@@ -31,8 +31,8 @@ class Controller:
             if receipt.get('status')!='done':raise RuntimeError('Persisted pending receipt is missing or uncertain in the live save; reconcile before resuming')
         self.observation=client.request('observe');self.state['min_tick']=self.observation['tick'];self.save()
     def save(self):write_json(self.path,self.state)
-    def event(self,kind,**data):
-        event={'event':kind,'tick':self.observation['tick'],'time':time.time(),
+    def event(self,event_name,/,**data):
+        event={'event':event_name,'tick':self.observation['tick'],'time':time.time(),
                'run_id':self.state.get('run_id'),'world_id':self.state['world_id'],**data}
         self.state['events']=(self.state['events']+[event])[-12:]
         path=self.root/'runtime/controller-events.jsonl';path.parent.mkdir(parents=True,exist_ok=True)

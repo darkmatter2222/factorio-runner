@@ -51,6 +51,13 @@ class DecisionDiagnosticsTests(unittest.TestCase):
 
 
 class LoggingTests(unittest.TestCase):
+    def test_event_name_does_not_conflict_with_payload_kind(self):
+        with tempfile.TemporaryDirectory() as root:
+            events=[];controller=Controller(Game(),root,events.append)
+            controller.event('model_decision',kind='inspect',name='observe')
+            self.assertEqual(events[-1]['event'],'model_decision')
+            self.assertEqual(events[-1]['kind'],'inspect')
+
     def test_readable_console_json_file_and_latest_validation_diagnostic(self):
         with tempfile.TemporaryDirectory() as root,contextlib.redirect_stdout(io.StringIO()) as out:
             log=RunLog(root)

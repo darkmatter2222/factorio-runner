@@ -7,13 +7,14 @@ from factorio_runner.autonomy.model import Model
 
 class ModelTests(unittest.TestCase):
     def setUp(self):
-        self.payloads=[];self.mode='valid';owner=self
+        self.payloads=[];self.mode='valid';self.decisions=[];owner=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_GET(self):self.send({'data':[{'id':'qwen4-35b-a3b'}]})
             def do_POST(self):
                 owner.payloads.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
                 decision={'kind':'note','name':'connection','arguments':{'ok':True},'public_status':'Connected'}
+                if owner.decisions:decision=owner.decisions.pop(0)
                 message={'reasoning_content':'private test sentinel','tool_calls':[{'function':{'name':'decide','arguments':json.dumps(decision)}}]}
                 if owner.mode=='missing':message['tool_calls']=[]
                 if owner.mode=='bad_shape':
@@ -56,3 +57,26 @@ class ModelTests(unittest.TestCase):
         serialized=json.dumps(events)
         self.assertNotIn('private test sentinel',serialized)
         self.assertNotIn('DO_NOT_LOG_VALUE',serialized)
+
+    def test_valid_http_decisions_reach_controller_and_complete_navigation(self):
+        import tempfile
+        from factorio_runner.autonomy.controller import Controller
+        from factorio_runner.autonomy.runtime import loop,DEFAULTS
+        from test_autonomy import Game
+        self.decisions=[
+            {'kind':'inspect','name':'observe','arguments':{},'public_status':'Checking factory'},
+            {'kind':'note','name':'tested_fact','arguments':{'checked':True},'public_status':''},
+            {'kind':'skill','name':'navigate','arguments':{'position':{'x':20,'y':0}},'public_status':'Walking to worksite'}]
+        events=[];stop=threading.Event()
+        def emit(event):
+            events.append(event)
+            if event['event']=='skill_completed':stop.set()
+        with tempfile.TemporaryDirectory() as root:
+            game=Game();controller=Controller(game,root,emit)
+            loop(controller,self.model,'Play',{**DEFAULTS,'tick_seconds':.01},root,stop_event=stop,max_cycles=200)
+            self.assertTrue(stop.is_set(),'Valid model response did not reach skill completion')
+            self.assertEqual(game.position,{'x':20,'y':0})
+            self.assertEqual(controller.state['notes']['tested_fact'],{'checked':True})
+            decisions=[e for e in events if e['event']=='model_decision']
+            self.assertEqual([e['kind'] for e in decisions[:3]],['inspect','note','skill'])
+            self.assertFalse(any(e['event'] in ('model_error','decision_rejected') for e in events))

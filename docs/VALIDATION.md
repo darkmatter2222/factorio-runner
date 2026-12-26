@@ -1,3 +1,13 @@
+# Valid model-response dispatch regression
+
+Fixed the `Controller.event()` parameter collision when a valid model decision included
+its `kind` metadata. The event name is now positional-only and distinct from payload keys.
+162 Python/Lua/MCP tests and Python compilation passed. New integration coverage uses
+actual HTTP fixture responses through the planner worker and controller: inspect, persist
+a note, execute navigation and verify completion in the simulated game. A separate test
+checks event metadata directly. This closes a gap between earlier adapter and controller
+tests; it is not a live Factorio acceptance result. No bridge update is needed.
+
 # Player logging and decision-shape diagnostics
 
 160 Python/Lua/MCP tests passed. Python compilation and `runner.py play --help` passed.
