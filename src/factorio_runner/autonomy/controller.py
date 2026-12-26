@@ -1,5 +1,6 @@
 """Persistent single-writer skill state machine. tick() never waits for an LLM."""
 import copy
+import difflib
 import hashlib
 import json
 import math
@@ -71,6 +72,14 @@ class Controller:
             if name=='scan':args={**args,'limit':min(64,args.get('limit',64)),'radius':min(32,args.get('radius',16))}
             result=self.client.request(name,args)
         else:raise ValueError('Unsupported inspection')
+        if name=='recipes' and not result:
+            catalog=self.client.request('recipes')
+            names=[r['name'] for r in catalog]
+            query=str(args.get('name') or args.get('product') or '')
+            tokens=set(query.split('-'))-{'1','2','3'}
+            candidates=sorted(names,key=lambda n:(-len(tokens & set(n.split('-'))),-difflib.SequenceMatcher(None,query,n).ratio(),n))[:5]
+            result={'matches':[],'query':args,'reason':'No live recipe matches this query; this is not evidence of a technology lock.',
+                    'candidate_names':candidates,'next':'Select an exact candidate name or query by product. Do not repeat this empty query.'}
         self.record_entities(result);remember_inspection(self.state,name,args,result,self.observation['tick']);self.save();return result
     def _blocker_context(self):
         blocker=copy.deepcopy(self.state.get('blocker'))
@@ -267,16 +276,33 @@ class Controller:
         # Recover only a known partial transfer, never an uncertain transport outcome.
         if self.state.get('active') or self.state.get('blocker') or not self.state['history']:return
         row=self.state['history'][-1]
-        if row.get('name')!='smelt' or row.get('status')!='blocked' or not (row.get('reason') or '').startswith('Short transfer:'):return
+        reason=row.get('reason') or ''
+        completed_output_bug=reason in ('Machine stopped: no_ingredients','Machine stopped: no_fuel','Machine stopped: no_power')
+        if row.get('name')!='smelt' or row.get('status')!='blocked' or not (reason.startswith('Short transfer:') or completed_output_bug):return
         if not re.fullmatch(r'[0-9a-f]{32}',row.get('id','')):return
         path=self.root/'runtime/skills'/(row['id']+'.json')
         if not path.exists():return
         try:
             archived=json.loads(path.read_text());args=archived['arguments']
-            plan=compile_skill('smelt',args);_,required=self._smelt_plan(plan['nodes'][-1])
+            if completed_output_bug and archived.get('pending'):return
+            plan=compile_skill('smelt',args);nodes,required=self._smelt_plan(plan['nodes'][-1])
+            if completed_output_bug:
+                wait=next(n for n in nodes if n['kind']=='wait_output')
+                e=self.client.request('entity',wait['entity'])
+                inv=next((i for i in e.get('inventories',[]) if i['name']==wait['inventory']),{})
+                if inventory_counts(inv.get('items',{}))[wait['item']]<wait['count']:return
+                # Retire only this proven false failure once; preserve unrelated failures.
+                recovered=self.state.setdefault('reconciled_output_failures',[])
+                if row['id'] not in recovered:
+                    key=archived.get('signature')
+                    failures=self.state.setdefault('failures',{})
+                    if key in failures:failures[key]=max(0,failures[key]-1)
+                    recovered.append(row['id'])
+                    self.state['reconciled_output_failures']=recovered[-30:]
             self._require_materials('smelt',args,required)
             self.state['blocker']={'skill':'smelt','arguments':args,'missing':{},
-                'next':'Reconciled the old short transfer against current furnace contents; choose whether to complete the remaining collection.',
+                'ready_to_collect':completed_output_bug,
+                'next':'Live furnace contents were reconciled. Resume this task to collect the remaining output.',
                 'suggested_skills':[{'name':'smelt','arguments':args}]}
         except ValueError:
             # Material failure already saved an actionable blocker; other failures
@@ -408,7 +434,10 @@ class Controller:
                 e=self.client.request('entity',self.resolve(node['entity']));self.record_entities(e)
                 inv=next((i for i in e.get('inventories',[]) if i['name']==node['inventory']),None)
                 done=bool(inv and inventory_counts(inv['items'])[node['item']]>=node['count'])
-                if e.get('status_name') in ('no_fuel','no_power','no_ingredients'):raise RuntimeError('Machine stopped: '+e['status_name'])
+                if done:
+                    self.event('output_ready',item=node['item'],count=node['count'],machine_status=e.get('status_name'))
+                elif e.get('status_name') in ('no_fuel','no_power','no_ingredients'):
+                    raise RuntimeError('Machine stopped before requested output: '+e['status_name'])
             else:
                 result=self._perform(node['operation'],self.resolve(node['arguments']))
                 if result is not None:

@@ -1,3 +1,17 @@
+# Completed output and planning recovery
+
+197 Python/Lua/MCP tests passed, including eight new completion/recovery regressions.
+The live uploaded logs confirmed bridge-8 restart, viewer connection and mining worked;
+they also showed a furnace with five requested plates incorrectly blocked by
+`no_ingredients`. The controller now checks the requested output before interpreting
+idle status. A saved, known false failure is reconciled against live contents and
+its failure counter contribution is retired once, without replaying uncertain actions.
+Tests cover final-input consumption, idle statuses, real insufficient output,
+restart collection, pending-action refusal, live recipe-name suggestions, immediate
+collection planning, and repeated-query retry backoff without pausing game observation.
+These controller tests simulate the game; full live rocket completion is not validated.
+No bridge revision change or server restart is required for this Python-only update.
+
 # Owned-server restart
 
 189 Python/Lua/MCP tests, Python compilation and restart CLI help passed. Eight new tests

@@ -79,7 +79,7 @@ def apply_control(controller,root):
 
 def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None,run_id=None):
     root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
-    model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={}
+    model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={};planning_stalls=0
     controller.state['run_id']=run_id or uuid.uuid4().hex;controller.save()
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
@@ -119,13 +119,14 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             reads+=1
                             key=inspection_key(decision['name'],decision['arguments'])
                             inspection_counts[key]=inspection_counts.get(key,0)+1
+                            if decision['name'] in ('recipes','playbook') and inspection_counts[key]>2:raise ValueError('Repeated identical inspection: use its retained result, correct an empty query, or select a skill')
                             if reads>8:raise ValueError('Inspection budget exhausted: select a skill from known prerequisites or a specific blocker')
                             last_query={'inspection':decision['name'],'result':bounded(controller.inspect(decision['name'],decision['arguments'])),
                                 'repeat_count':inspection_counts[key],'next':'Use retained inspection_memory and current character state. Resolve the blocker or choose a skill; do not restart the observation/playbook cycle.'}
                             controller.event('inspection_completed',name=decision['name'],repeat_count=inspection_counts[key],reads_remaining=max(0,8-reads))
                         elif decision['kind']=='note':
                             reads+=1
-                            if reads>8:raise ValueError('No execution after eight decisions; controller paused for diagnosis')
+                            if reads>8:raise ValueError('No execution after eight decisions; select a grounded skill')
                             if len(json.dumps(decision['arguments']))>2000:raise ValueError('Keep notes under 2 KB')
                             if len(controller.state['notes'])>=12 and decision['name'] not in controller.state['notes']:
                                 controller.state['notes'].pop(next(iter(controller.state['notes'])))
@@ -138,7 +139,11 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             controller.event('public_action',message=decision['public_status']);controller.public(decision['public_status'])
                     except Exception as exc:
                         last_query={'decision_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
-                        if reads>9 or errors>=3:controller.pause('Repeated invalid decisions or inspection without execution')
+                        if reads>9 or errors>=3:
+                            planning_stalls+=1;delay=min(60,5*2**min(planning_stalls-1,4))
+                            retry_at=time.monotonic()+delay;reads=0;errors=0;prefetched=None
+                            controller.event('planning_retry',reason=str(exc),retry_seconds=delay,
+                                next='Use retained query results and live task evidence; game observation continues')
         active=controller.state['active']
         if proposal and not active and not controller.state['paused']:
             decision,source=proposal;proposal=None
@@ -146,9 +151,13 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if source and (not prior or prior['status']!='completed'):
                 last_query={'replan':'Successor invalidated by failed/cancelled skill'}
             else:
-                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0;inspection_counts={}
+                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0;inspection_counts={};planning_stalls=0
                 except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
-                if errors>=3:controller.pause('Repeated skill submission failure')
+                if errors>=3:
+                    planning_stalls+=1;delay=min(60,5*2**min(planning_stalls-1,4))
+                    retry_at=time.monotonic()+delay;errors=0;reads=0
+                    controller.event('planning_retry',reason='Repeated skill submission rejection',retry_seconds=delay,
+                        next='Replan from live prerequisites; rejected plans are not executed')
         active=controller.state['active']
         if not controller.state['paused'] and not worker.busy and not proposal and time.monotonic()>=retry_at:
             # Preplan one successor while the current skill runs its final nodes.
@@ -156,7 +165,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if not active or near_end:
                 context=bounded(controller.context(),22000);context['last_query']=last_query
                 suggestions=(context.get('blocker') or {}).get('suggested_skills',[])
-                require_skill=not active and reads>=4 and bool(suggestions)
+                require_skill=not active and bool(suggestions) and (reads>=4 or bool((context.get('blocker') or {}).get('ready_to_collect')))
                 context['planning']={'reads_since_action':reads,'reads_remaining':max(0,8-reads),
                     'require_skill':require_skill,'suggested_skills':suggestions,
                     'instruction':'Select a prerequisite recovery skill now' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}

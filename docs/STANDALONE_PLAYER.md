@@ -295,3 +295,21 @@ The player must be stopped so restart can acquire the controller lease.
 `restart` starts the headless server without reopening Steam. `play.cmd` reopens the viewer
 and resumes normal execution. This code has automated process/checkpoint orchestration
 tests; it has not been executed on the user's Windows machine from this environment.
+
+## Completed batches and planning stalls
+
+Output quantity takes priority over an idle machine status. A furnace that used its
+last ore can report `no_ingredients` while already holding the complete requested batch;
+the controller collects that batch. The old false failure is recognized on restart
+only after checking the archived intent and live output, with no unknown pending action.
+
+An empty recipe query now includes candidate names from the live recipe catalog.
+Identical recipe/playbook requests are limited to two per action cycle. Repeated
+planning or submission rejections schedule a retry after 5–60 seconds rather than
+permanently pausing the player. Observation and active skills continue during that delay.
+This does not guarantee a useful decision from the model; `PLANNING RETRY` makes a
+continuing stall visible. Uncertain mutation outcomes, health and ownership checks
+still stop execution for reconciliation.
+
+For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
+`play.cmd` again. The bridge remains revision 8; the server and viewer can stay open.
