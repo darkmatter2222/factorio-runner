@@ -1,3 +1,11 @@
+# Setup failure regression
+
+103 Python/Lua/MCP tests passed after the setup fix, including seven new setup tests.
+The actual Python MCP handshake listed all 34 tools. Configuration now succeeds without
+Node/npm and survives npm-install failure; malformed config remains untouched. JSONC
+settings/comments outside replaced values and other MCP servers are preserved. This
+reproduces the reported failed-setup path in tests, not a live Windows/OpenCode session.
+
 # Revision 5 validation
 
 Local validation: 96 Python/Lua/MCP tests and 7 Node plugin tests passed.

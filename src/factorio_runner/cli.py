@@ -9,16 +9,8 @@ from .lifecycle import start, watch_world, viewer_arguments
 
 
 def setup():
-    import shutil
-    plugin=ROOT/'.opencode/plugins/factorio-player'
-    npm=shutil.which('npm');node=shutil.which('node')
-    if not npm or not node:raise RuntimeError('Node.js 24 and npm are required for the OpenCode 2.6.7 player plugin')
-    version=subprocess.check_output([node,'--version'],text=True).strip()
-    if int(version.lstrip('v').split('.')[0])<24:raise RuntimeError('Node.js 24 or newer is required')
-    subprocess.run([npm,'ci','--ignore-scripts','--no-audit','--no-fund'],cwd=plugin,check=True,stdout=sys.stderr)
-    config=ROOT/('opencode.jsonc' if (ROOT/'opencode.jsonc').exists() else 'opencode.json')
-    subprocess.run([node,str(plugin/'configure.mjs'),str(config),sys.executable,str(ROOT/'runner.py')],check=True)
-    return {'configured':str(config),'next':'Restart OpenCode 2.6.7 and run /goal forever goal.md. Existing global MasterGoal is retained.'}
+    from .opencode_setup import setup as configure_player
+    return configure_player(ROOT)
 
 
 def main():

@@ -9,7 +9,9 @@ not be guessed from model names.
 
 ## Installation and upgrade
 
-Requires Python 3.11+, Node.js 24+, OpenCode 2.6.7 and the existing MasterGoal plugin.
+Requires Python 3.11+, OpenCode 2.6.7 and the existing MasterGoal plugin.
+Node/npm install the optional supervisor dependencies; Node 24 is the development
+test runtime, not a prerequisite for registering the Python game MCP server.
 With the goal stopped, checkpoint and confirm that the save finished, then stop only
 this repository's server and viewer. Preserve runtime files and runner.local.json.
 
@@ -19,10 +21,14 @@ python -m pip install -e ".[mcp]"
 python runner.py setup
 ```
 
-Setup installs the pinned project plugin dependencies and migrates the Factorio MCP
-entry to OpenCode 2's `mcp.servers` format. It preserves JSONC comments, other servers,
+Setup first verifies the Python MCP handshake and required tool catalog, then migrates
+the Factorio MCP entry to OpenCode 2's `mcp.servers` format. It preserves JSONC comments, other servers,
 providers and global MasterGoal configuration; a local ignored backup is written.
-It enables native typed tools (`codemode: false`) and the legacy MCP handshake.
+It enables native typed tools (`codemode: false`), the legacy MCP handshake and an
+explicit repository working directory. It then attempts pinned plugin dependency
+installation. A dependency warning does not erase the verified MCP configuration.
+Run `opencode mcp list` here and confirm factorio is connected before starting the goal.
+Comments outside replaced MCP/default-agent values are preserved; the original is backed up.
 Restart OpenCode to discover the agent/plugin and reload the saved goal:
 
 ```text

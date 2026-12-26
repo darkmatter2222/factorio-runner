@@ -1,3 +1,11 @@
+## Setup failure hotfix
+
+If setup previously stopped with "Node.js 24 or newer is required", pull main and run
+`python runner.py setup` again. That premature gate is removed. Setup now verifies the
+Python MCP tool catalog and writes configuration before attempting npm installation.
+Confirm `opencode mcp list` shows factorio connected, then restart OpenCode. No Factorio
+world/server restart or Python package reinstall is required for this configuration fix.
+
 # Factorio player harness (bridge revision 5)
 
 Use `/goal forever goal.md` after the one-time upgrade below. The player now has typed
@@ -14,8 +22,10 @@ python -m pip install -e ".[mcp]"
 python runner.py setup
 ```
 
-Restart OpenCode 2.6.7, then `/goal forever goal.md`. Setup requires Node.js 24+ and
-preserves other providers, MCP servers and MasterGoal configuration. The agent starts
+Restart OpenCode 2.6.7, then `/goal forever goal.md`. Setup verifies and configures the Python MCP server before installing optional plugin
+dependencies; Node 24 is no longer required to register game tools. Other providers,
+MCP servers and MasterGoal configuration are preserved. Confirm `opencode mcp list`
+shows factorio connected before starting the goal. The agent starts
 the world and opens the follower viewer. `python runner.py follow --zoom 2` zooms in.
 
 The generation watchdog pauses overdue model requests for reconciliation; it does
