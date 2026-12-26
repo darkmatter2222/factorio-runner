@@ -32,7 +32,9 @@ do not ask the user to open a world, start a server, run RCON commands, or steer
    and choose another nearby route; do not teleport or reset the world.
 7. Tell the user the AI character's current coordinates so they can locate it in the
    viewer. The human's character and camera are separate from the AI character.
-   Do not claim that the camera follows the AI automatically; this is not implemented.
+   After the viewer joins, run `python runner.py follow --player darkmatter2222` to track
+   the AI character for up to 24 hours. Do not repeat while already following. If the
+   user exits follow mode, respect that choice until asked to follow again.
    Continue ordinary visible walking, mining and building as the factory progresses.
 8. Store a short current objective, next action IDs, layout decisions and measurements.
    CLI memory writes use `python runner.py remember KEY --value JSON`.
