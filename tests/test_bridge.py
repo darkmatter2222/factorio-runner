@@ -211,7 +211,10 @@ class BridgeTests(unittest.TestCase):
         viewer.set_controller=function(spec)
           assert(spec.type~=1,'Must not return to a human character')
           viewer.controller_type=spec.type
-          if spec.waypoints then assert(spec.waypoints[1].target==char) end
+          if spec.waypoints then
+            assert(spec.waypoints[1].target==char)
+            viewer.last_zoom=spec.waypoints[1].zoom;viewer.start_zoom=spec.start_zoom
+          end
         end
         viewer.exit_cutscene=function() viewer.controller_type=3 end
         viewer.teleport=function() return true end
@@ -226,6 +229,22 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.g.viewer.controller_type,3)
         self.assertFalse(self.call('viewers')['result']['viewers'][0]['following'])
         self.assertEqual(self.g.char.unit_number,1)
+        zoomed=self.call('follow',{'zoom':2},ident='zoom-2')
+        self.assertTrue(zoomed['ok'],zoomed)
+        self.assertEqual(zoomed['result']['viewers'][0]['zoom'],2)
+        self.assertEqual(self.g.viewer.last_zoom,2)
+        self.assertEqual(self.g.viewer.start_zoom,2)
+        self.lua.execute('viewer.controller_type=3;game.tick=420;events[1]()')
+        self.assertEqual(self.g.viewer.last_zoom,2)
+        self.lua.execute('events[4]({player_index=1})')
+        self.assertEqual(self.g.viewer.last_zoom,2)
+        self.call('follow',ident='follow-without-zoom')
+        self.assertEqual(self.g.viewer.last_zoom,2)
+        for value in [0,5,'2',True]:
+            reply=self.call('follow',{'zoom':value},ident='bad-zoom-'+str(value))
+            self.assertFalse(reply['ok'],reply)
+            self.assertEqual(self.g.storage.runner.viewer_zoom[1],2)
+
 
     def test_job_carries_its_action_identity(self):
         self.call('walk',{'position':{'x':1,'y':0}},ident='walk-001')

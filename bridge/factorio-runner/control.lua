@@ -1,13 +1,14 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 2
+local REVISION = 3
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true}
 local function state()
   assert(storage.runner, 'World not initialized: use runner start')
   local s=storage.runner
   s.followers=s.followers or {}
+  s.viewer_zoom=s.viewer_zoom or {}
   s.viewer_disabled=s.viewer_disabled or {}
   return s
 end
@@ -170,8 +171,9 @@ local function follow_player(p,force)
   -- Detach the human avatar; the camera returns to spectator, never human control.
   p.set_controller{type=defines.controllers.spectator}
   p.teleport(c.position,c.surface)
-  p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=1,
-    waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=1}}}
+  local zoom=s.viewer_zoom[p.index] or 1
+  p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=zoom,
+    waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=zoom}}}
   s.followers[p.index]=c.unit_number;s.viewer_error=nil
 end
 local function viewer_status()
@@ -179,7 +181,7 @@ local function viewer_status()
   for _,p in pairs(game.connected_players) do
     out[#out+1]={name=p.name,index=p.index,controller=p.controller_type,
       following=s.followers[p.index]==actor().unit_number and p.controller_type==defines.controllers.cutscene,
-      ai_character=actor().unit_number,disabled=s.viewer_disabled[p.index] or false}
+      ai_character=actor().unit_number,zoom=s.viewer_zoom[p.index] or 1,disabled=s.viewer_disabled[p.index] or false}
   end
   return {tick=game.tick,mode='spectator-follow',viewers=out,error=s.viewer_error}
 end
@@ -191,7 +193,12 @@ end
 local handlers={}
 handlers.viewers=function() return viewer_status() end
 handlers.follow=function(a)
-  local p=viewer(a);state().viewer_disabled[p.index]=nil;follow_player(p,true);return viewer_status()
+  local p=viewer(a);local s=state()
+  if a.zoom~=nil then
+    assert(finite(a.zoom) and a.zoom>=0.25 and a.zoom<=4,'Zoom must be a number from 0.25 to 4')
+    s.viewer_zoom[p.index]=a.zoom
+  end
+  s.viewer_disabled[p.index]=nil;follow_player(p,true);return viewer_status()
 end
 handlers.unfollow=function(a)
   local p=viewer(a);local s=state();s.viewer_disabled[p.index]=true;s.followers[p.index]=nil

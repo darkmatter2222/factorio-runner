@@ -29,6 +29,7 @@ def main():
         sub.add_parser(name)
     for name in ['follow','unfollow']:
         camera=sub.add_parser(name);camera.add_argument('--player')
+        if name=='follow':camera.add_argument('--zoom',type=float,help='Camera zoom 0.25..4; higher is closer; omitted preserves saved zoom')
     sub.add_parser('recall')
     m=sub.add_parser('remember');m.add_argument('key');m.add_argument('--value',required=True)
     for command in ['call','step']:
@@ -46,7 +47,7 @@ def main():
             cfg=load();out={'binary':cfg['binary'],'arguments':viewer_arguments(ROOT,cfg)}
         elif args.command in ('follow','unfollow'):
             from .viewer import set_follow
-            out=set_follow(player=args.player,follow=args.command=='follow')
+            out=set_follow(player=args.player,follow=args.command=='follow',zoom=getattr(args,'zoom',None))
         elif args.command=='attach':out=Client().request('hello')
         elif args.command=='observe':out=Client().request('observe')
         elif args.command in ('recall','remember'):

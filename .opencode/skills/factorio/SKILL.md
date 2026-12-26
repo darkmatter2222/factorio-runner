@@ -9,7 +9,10 @@ Run `python runner.py start`, then explicitly `python runner.py watch` once per 
 Start preserves the existing world; watch launches Steam only if no viewer is connected,
 waits for the viewer to join, and verifies spectator-follow mode. The bridge automatically
 follows the AI on join and renews the camera after cutscene expiry. Human viewers never
-control the AI. `python runner.py unfollow` leaves a free spectator; `follow` resumes.
+control the AI. `python runner.py unfollow` leaves a free spectator; `follow` resumes. Change camera magnification with `python runner.py follow --zoom 2`
+(range 0.25..4; larger is closer). Add --player when multiple viewers are connected.
+Zoom is saved per viewer and preserved across reconnects/renewal; omitting it preserves
+the saved value. Query viewers for current zoom; checkpoint to persist it to disk.
 Do not launch Steam every turn. If join fails, inspect the client/server log and retry
 watch after fixing the connection; never reset the world. OS startup locks release on
 process exit; a live legacy PID lock is deliberately not stolen.
@@ -87,7 +90,7 @@ An error may occur after partial change; inspect state instead of blindly using 
 | rotate | name, position, unit_number?, reverse? | inspect direction; unregistered runner entities only |
 | launch | name:rocket-silo, position, unit_number? | evidence contains new completed launch |
 | pickup | name:item-on-ground, position, unit_number? | moved/remaining; actual pickup reach and inventory capacity |
-| follow / unfollow | player?:connected-name | Camera follow / free spectator, never AI control |
+| follow / unfollow | player?:connected-name, zoom?:0.25..4 (follow only) | Camera follow / free spectator, never AI control |
 | cancel | {} | job is no longer running |
 | register_module | id, purpose, bounds:[x1,y1,x2,y2], entities:[{name,position,unit_number}], depends_on?:[id], ports?:[] | modules + fresh operational measurements |
 | checkpoint | {} | Asynchronous request; inspect runtime/server.log for finished save |

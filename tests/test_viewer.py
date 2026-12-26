@@ -17,3 +17,14 @@ class ViewerTests(unittest.TestCase):
         with patch('factorio_runner.viewer.Client') as factory:
             set_follow(follow=False)
             self.assertEqual(factory.return_value.request.call_args.args[0],'unfollow')
+
+    def test_zoom_passed_to_bridge(self):
+        with patch('factorio_runner.viewer.Client') as factory:
+            set_follow(player='Ryan',zoom=2)
+            self.assertEqual(factory.return_value.request.call_args.args[1],{'player':'Ryan','zoom':2})
+
+    def test_invalid_zoom_never_connects(self):
+        for value in [0, 5, float('nan'), float('inf'), True, '2']:
+            with self.subTest(value=value), patch('factorio_runner.viewer.Client') as factory:
+                with self.assertRaises(ValueError):set_follow(zoom=value)
+                factory.assert_not_called()

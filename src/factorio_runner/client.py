@@ -27,8 +27,8 @@ class Client:
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') != 2:
-                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 2. Do not reset the world.')
+            if result.get('bridge_revision') != 3:
+                raise RuntimeError('Running bridge is outdated. Save and shut down this repo server, then run python runner.py start to load revision 3. Do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         log = self.root / 'runtime/events.jsonl'

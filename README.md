@@ -1,3 +1,26 @@
+## Adjustable follower zoom (bridge revision 3)
+
+After loading revision 3, change the live camera without restarting again:
+
+```cmd
+python runner.py follow --zoom 2
+```
+
+Higher values zoom closer: 1 is the original view, 1.5 moderately closer, 2 closer,
+and 0.5 wider. Supported range: 0.25 through 4. With multiple connected viewers,
+add `--player darkmatter2222`. Omitting --zoom preserves that viewer's saved setting.
+Zoom persists in the world save, across reconnects and automatic follow renewal.
+`python runner.py call viewers` reports each viewer's zoom. The cutscene controller
+still owns the camera; the mouse wheel is not the zoom control.
+
+For this upgrade only: pause gameplay, cancel the active job, request a checkpoint
+and verify the save completed before stopping this repo's server. Preserve local
+changes, pull main, close the repo viewer, then run `python runner.py start` and
+`python runner.py watch`. Apply the desired zoom and checkpoint again. Do not reset
+the world or delete runtime/configuration. Revision 2 servers need this restart.
+Validation: 66 local Python/Lua tests passed and compilation passed. Actual rendered
+zoom still needs confirmation in Steam.
+
 ## December 26 reliability update (bridge revision 2)
 
 With the old agent and this repo's server stopped, run `git pull`, restart OpenCode,
