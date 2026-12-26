@@ -24,8 +24,10 @@ not a same-position path or merely an accepted request. Continue normal mining/b
 after this check. No teleport or save reset is permitted.
 
 The AI has its own character, separate from the human's character and camera. Report its
-coordinates so the user can find it. Automatic camera-follow is not implemented; do not
-claim otherwise. Steam's render window connects to the local server, not the RCON port.
+coordinates so the user can find it. After the viewer joins, run `python runner.py follow --player darkmatter2222`.
+This uses a camera cutscene targeting the AI entity, without taking control of it.
+Follow lasts up to 24 hours by default; `python runner.py unfollow` restores normal
+control. Do not repeatedly re-enable follow after the user exits it. Steam's render window connects to the local server, not the RCON port.
 
 # CLI fallback (no package installation required)
 
