@@ -36,3 +36,9 @@ or all recipes when one product or entity can answer the question.
 
 For cardinal construction: north 0, east 4, south 8, west 12. Layout returns normalized
 positions; those can differ from requested coordinates. The bridge remains authoritative.
+
+Bridge 8: mine additionally accepts optional item/count together. The item must be a live
+mining product of the target; count is an inventory increase capped at 500. The gather skill
+uses this to stop on actual inventory progress. Entity inspection reports reachable; a
+completed approach must verify it. A typed no-effect reach rejection can be reapproached
+only after its persistent failed receipt confirms that classification.

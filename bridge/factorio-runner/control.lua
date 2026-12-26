@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 7
+local REVISION = 8
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -67,7 +67,11 @@ local function entity(a)
   if e.unit_number then local s=state();s.entity_index=s.entity_index or {};s.entity_index[e.unit_number]=e end
   return e
 end
-local function reachable(e) assert(actor().can_reach_entity(e),'Out of reach; walk closer first') end
+local function reachable(e)
+  if not actor().can_reach_entity(e) then
+    error({runner_rejection=true,code='out_of_reach',outcome='not_started',message='Out of reach; walk closer first'})
+  end
+end
 local function inventory(inv) return inv and inv.valid and inv.get_contents() or {} end
 local function reference(e)
   if e.unit_number then local s=state();s.entity_index=s.entity_index or {};s.entity_index[e.unit_number]=e end
@@ -81,6 +85,7 @@ local function describe(e)
     local ok,err=pcall(fn)
     if not ok then warnings[#warnings+1]=label..': '..tostring(err) end
   end
+  capture('reach',function() v.reachable=actor().can_reach_entity(e) end)
   if e.type=='resource' then v.amount=e.amount end
   capture('status',function()
     v.status=e.status;v.energy=e.energy;v.electric_network_id=e.electric_network_id
@@ -432,30 +437,59 @@ end
 handlers.approach=function(a)
   local c=actor();local e=entity(a)
   if c.can_reach_entity(e) then return {status='done',already_in_reach=true,tick=game.tick} end
-  local b=e.bounding_box;local candidates={}
+  local b=e.bounding_box;local candidates={};local seen={}
+  local reach=e.type=='resource' and c.resource_reach_distance or c.reach_distance
+  local function add(p)
+    local nearest={x=math.max(b.left_top.x,math.min(p.x,b.right_bottom.x)),y=math.max(b.left_top.y,math.min(p.y,b.right_bottom.y))}
+    local gap=e.type=='resource' and distance(p,e.position) or distance(p,nearest)
+    -- Leave margin for the pathfinder's 0.5-tile goal radius. Engine reach at arrival
+    -- remains authoritative; candidate geometry is only a conservative proposal.
+    if gap>math.max(0,reach-0.6) then return end
+    local key=p.x..','..p.y
+    if not seen[key] and c.surface.can_place_entity{name='character',position=p,force=c.force} then
+      seen[key]=true;candidates[#candidates+1]=p
+    end
+  end
+  if e.type=='resource' then add(e.position) end
+  local margin=0.6
+  local x=math.max(b.left_top.x,math.min(c.position.x,b.right_bottom.x))
+  local y=math.max(b.left_top.y,math.min(c.position.y,b.right_bottom.y))
+  add{x=x,y=b.left_top.y-margin};add{x=x,y=b.right_bottom.y+margin}
+  add{x=b.left_top.x-margin,y=y};add{x=b.right_bottom.x+margin,y=y}
   for x=math.floor(b.left_top.x)-1,math.ceil(b.right_bottom.x)+1 do
     for _,y in ipairs({math.floor(b.left_top.y)-1,math.ceil(b.right_bottom.y)+1}) do
       local p={x=x+0.5,y=y+0.5}
-      if c.surface.can_place_entity{name='character',position=p,force=c.force} then candidates[#candidates+1]=p end
+      add(p)
     end
   end
   for y=math.floor(b.left_top.y),math.ceil(b.right_bottom.y) do
     for _,x in ipairs({math.floor(b.left_top.x)-1,math.ceil(b.right_bottom.x)+1}) do
       local p={x=x+0.5,y=y+0.5}
-      if c.surface.can_place_entity{name='character',position=p,force=c.force} then candidates[#candidates+1]=p end
+      add(p)
     end
   end
   table.sort(candidates,function(x,y) return distance(c.position,x)<distance(c.position,y) end)
   local attempt=integer(a.attempt or 0,0,15)
   assert(candidates[attempt+1],'No free approach candidate; inspect obstacles')
-  return handlers.walk{position=candidates[attempt+1],max_ticks=a.max_ticks}
+  local j=handlers.walk{position=candidates[attempt+1],max_ticks=a.max_ticks}
+  j.approach_entity=e
+  return {kind=j.kind,status=j.status,deadline=j.deadline,target=j.target,interaction_target=reference(e)}
 end
 handlers.mine=function(a)
   local c=actor();local e=entity(a);reachable(e);editable(e)
   assert(e.type=='resource' or e.type=='tree' or e.type=='simple-entity' or state().owned[e.unit_number],
     'Can only mine natural resources or unregistered entities built by this runner')
   assert(e.minable,'Entity is not mineable')
+  local target_count=nil
+  if a.item or a.count then
+    assert(type(a.item)=='string' and a.count,'Provide both item and count for bounded inventory mining')
+    local products=e.prototype.mineable_properties.products or {};local found=false
+    for _,product in pairs(products) do if product.name==a.item and (not product.type or product.type=='item') then found=true end end
+    assert(found,'Requested item is not a mining product of this entity')
+    target_count=c.get_item_count{name=a.item,quality='normal'}+integer(a.count,1,500)
+  end
   local j=newjob('mine',integer(a.ticks or 120,1,1800))
+  j.target_item=a.item;j.target_count=target_count
   j.target=e.position;j.entity=e;j.entity_name=e.name
   c.update_selected_entity(e.position)
   return {status=j.status,kind=j.kind,deadline=j.deadline}
@@ -696,7 +730,7 @@ local argument_names={
  hello='',observe='',scan='center radius offset limit name type tiles',inspect='name position unit_number',
  entity='name position unit_number',resources='center radius name',recipes='name query product enabled_only',
  technology='name',job='',modules='',evidence='',viewers='',action_status='id',
- walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks',
+ walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks item count',
  craft='recipe count',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
  build_sites='item center radius direction',spatial='entities',layout='entities',
  transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
@@ -730,12 +764,20 @@ remote.add_interface('factorio_runner',{request=function(raw)
     local success,value=pcall(fn,q.args or {})
     if success and (q.op=='walk' or q.op=='mine' or (q.op=='approach' and not value.already_in_reach)) then s.job.action_id=q.id end
     s.receipts[q.id].status=success and 'done' or 'failed'
-    if not success then s.receipts[q.id].error=tostring(value);error(value) end
+    if not success then
+      local rejected=type(value)=='table' and value.runner_rejection
+      s.receipts[q.id].error=rejected and value.message or tostring(value)
+      if rejected then s.receipts[q.id].error_code=value.code;s.receipts[q.id].outcome=value.outcome end
+      error(value)
+    end
     -- Snapshot result so asynchronous jobs cannot mutate historical receipts.
     value=helpers.json_to_table(helpers.table_to_json(value))
     s.receipts[q.id].result=value
     return value
   end)
+  if not ok and type(result)=='table' and result.runner_rejection then
+    return helpers.table_to_json{ok=false,error=result.message,error_code=result.code,outcome=result.outcome}
+  end
   return helpers.table_to_json(ok and {ok=true,result=result} or {ok=false,error=tostring(result)})
 end})
 script.on_event(defines.events.on_script_path_request_finished,function(event)
@@ -761,8 +803,13 @@ script.on_event(defines.events.on_tick,function()
   end
   if game.tick%120==0 then local p=c.position;c.force.chart(c.surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}}) end
   local j=s.job;if not j or j.status~='running' then return end
+  if j.approach_entity then
+    if not j.approach_entity.valid then finish('blocked','approach_target_unavailable');return end
+    if c.can_reach_entity(j.approach_entity) then finish('done','interaction_reach_verified');return end
+  end
   if game.tick>=j.deadline then finish(j.kind=='mine' and 'done' or 'blocked','time_budget');return end
   if j.kind=='mine' then
+    if j.target_item and c.get_item_count{name=j.target_item,quality='normal'}>=j.target_count then finish('done','inventory_target');return end
     if not j.entity.valid then finish('done','target_depleted');return end
     if not c.can_reach_entity(j.entity) then finish('blocked','out_of_reach');return end
     if c.selected~=j.entity then c.update_selected_entity(j.target) end;c.mining_state={mining=true,position=j.target}
@@ -771,7 +818,11 @@ script.on_event(defines.events.on_tick,function()
     while waypoint and distance(c.position,waypoint.position)<0.3 do
       j.waypoint=j.waypoint+1;waypoint=j.path[j.waypoint]
     end
-    if not waypoint then finish(distance(c.position,j.target)<1 and 'done' or 'blocked','path_end');return end
+    if not waypoint then
+      if j.approach_entity then finish('blocked','approach_out_of_reach')
+      else finish(distance(c.position,j.target)<1 and 'done' or 'blocked','path_end') end
+      return
+    end
     if distance(c.position,j.last_position)>0.25 then j.last_position=c.position;j.last_progress=game.tick end
     if game.tick-j.last_progress>180 then finish('blocked','no_progress');return end
     local dx=waypoint.position.x-c.position.x;local dy=waypoint.position.y-c.position.y

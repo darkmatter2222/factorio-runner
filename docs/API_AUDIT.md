@@ -54,3 +54,14 @@ science and actual unlock, oil extraction/refining with output drainage, advance
 all required science, supplied silo and real launch; then save/restart and repeat. These
 are **not yet all live passed**. Indexing rails, bots, circuits, combat or expansion mechanics
 in the knowledge map does not implement those controllers. See playbooks/whole-game.md.
+
+## Revision 8 interaction follow-up
+
+LuaControl.reach_distance/resource_reach_distance and can_reach_entity are used to separate
+an approach candidate from verified interaction reach. MineableProperties.products validates
+the optional requested inventory target. The live failure demonstrated that a path endpoint
+around 2.8 tiles from ore was not sufficient; path completion is no longer accepted as
+interaction completion. Typed no-effect rejection is emitted only by the pre-mutation reach
+guard; it is not inferred from arbitrary exception text. A second receipt check is required
+before controller retry. Optional live mining canary and remaining limitations are documented
+in STANDALONE_PLAYER.md and VALIDATION.md.

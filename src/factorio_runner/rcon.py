@@ -8,6 +8,11 @@ import uuid
 class RconError(RuntimeError):
     pass
 
+class BridgeRejected(RconError):
+    """An explicit bridge reply, not proof that an arbitrary handler had no effects."""
+    def __init__(self,message,code=None,outcome=None):
+        super().__init__(message);self.code=code;self.outcome=outcome
+
 class Rcon:
     def __init__(self, host, port, password, timeout=10):
         self.host, self.port, self.password, self.timeout = host, port, password, timeout
@@ -95,5 +100,5 @@ class Rcon:
         except (ValueError, TypeError) as exc:
             raise RconError('Bridge did not return JSON; check mod/version/server log') from exc
         if not reply.get('ok'):
-            raise RconError(reply.get('error', 'Bridge rejected request'))
+            raise BridgeRejected(reply.get('error', 'Bridge rejected request'),reply.get('error_code'),reply.get('outcome'))
         return reply['result']

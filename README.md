@@ -23,7 +23,7 @@ Readable logs are saved in `runtime/player.log`; model schema diagnostics are in
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Do not delete runtime or saves. Bridge revision 7 is required; older running servers
+Do not delete runtime or saves. Bridge revision 8 is required; older running servers
 need a checkpoint-confirmed restart. Revision 7 adds read-only layout geometry; stop and checkpoint the old session before upgrading.
 
 See [standalone setup, skills, recovery and validation](docs/STANDALONE_PLAYER.md).

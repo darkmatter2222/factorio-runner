@@ -1,3 +1,23 @@
+# Bridge revision 8: reach, interaction and recovery audit
+
+181 Python/Lua/MCP tests and Python compilation passed. New cross-layer tests run the
+Python controller against the actual Lua bridge in a Lua VM, with distance-limited
+simulated walking/mining at the reported ore coordinates. This is not the Factorio engine.
+
+Coverage added: unsafe corner rejection, path exhaustion outside interaction reach,
+verified reach before mining, inventory-target mining completion, typed no-effect reach
+rejection and its persistent receipt, bounded reapproach for mining/transfers without
+duplicate insertion, uncertain-outcome pause reasons, restart across a persisted known
+rejection, and consistent session correlation. Existing HTTP-to-planner-to-controller,
+material shortage/recovery, layout, lifecycle, RCON and receipt tests remain included.
+
+Actual reach, item yield and collision behavior must still pass the live engine. An
+optional real-game canary is now `python tools/live_controller_smoke.py --gather iron-ore
+--count 2` with the player stopped. It finds a charted target, runs approach/mining, checks
+completion and records runtime/live-controller-smoke.json; it does change inventory through
+normal mining. No live result is claimed here. The revised Lua bridge requires a saved
+server restart; keeping the old server running cannot load revision 8.
+
 # Smelting prerequisites and inspection-memory recovery
 
 169 Python/Lua/MCP tests passed, plus Python compilation. New regressions reproduce a

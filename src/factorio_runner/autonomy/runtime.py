@@ -77,10 +77,10 @@ def apply_control(controller,root):
     return command=='stop'
 
 
-def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None):
+def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=None,run_id=None):
     root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
     model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={}
-    controller.state['run_id']=uuid.uuid4().hex;controller.save()
+    controller.state['run_id']=run_id or uuid.uuid4().hex;controller.save()
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
@@ -212,12 +212,13 @@ def _run(args,root,log):
             log.emit({'event':'game_ready','state':started['state']})
         else:log.emit({'event':'game_attaching'})
         client=Client(root,controller=True)
-        controller=Controller(client,root,log.emit)
+        run_id=uuid.uuid4().hex
+        controller=Controller(client,root,log.emit,run_id=run_id)
         log.emit({'event':'world_bound','world_id':controller.state['world_id'],'tick':controller.observation['tick'],
                   'recovered_skill':(controller.state.get('active') or {}).get('name')})
         controller.resume()
         try:
-            return loop(controller,model,goal,settings,root)
+            return loop(controller,model,goal,settings,root,run_id=run_id)
         except KeyboardInterrupt:
             return {'status':'stopped','reason':'Ctrl+C'}
         finally:

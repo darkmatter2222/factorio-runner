@@ -8,9 +8,9 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. If the running bridge predates revision 7,
+runner.local.json and runtime directory. If the running bridge predates revision 8,
 checkpoint, confirm the save completed, and stop this repository's server/viewer first.
-This release updates the bridge to revision 7; a running older server must be restarted.
+This release updates the bridge to revision 8; a running older server must be restarted.
 
 ```cmd
 git pull --ff-only origin main
@@ -238,3 +238,35 @@ that an arbitrary model will choose correctly; repeated invalid decisions still 
 On restart, the latest archived smelting failure with a known short-transfer receipt can
 be reconciled against actual furnace contents to restore a recovery objective. Uncertain
 transport outcomes are not automatically replayed. Keep runtime/skills and state intact.
+
+## Revision 8 interaction guarantees and live check
+
+Stop the player cleanly, confirm the checkpoint finished, and stop this repository's
+headless server before upgrading. Closing only the Steam viewer does not stop the server.
+After pulling, `play.cmd` starts/resumes the saved world with bridge 8 and reopens the viewer.
+No runtime directory or save deletion is required.
+
+Approach candidates now account for the actor's actual resource/entity reach with a goal
+radius margin. The bridge stops an approach only after the native can_reach_entity check
+succeeds; ending a path outside reach is a blocked job. Entity inspection also reports
+`reachable`, which the controller verifies after movement before advancing an interaction.
+
+A reach failure at the handler's precondition returns a typed `out_of_reach/not_started`
+rejection and records the same classification in the failed receipt. Only matching,
+verified classifications allow bounded repositioning and a new attempt. Generic handler
+failures or lost replies remain uncertain and pause with the original action ID. Failed
+receipt IDs are retained, including across restart. Transfers cannot be blindly replayed.
+Gather passes a validated mining-product/count target so mining can stop on measured
+inventory increase instead of always consuming the entire time budget. In-flight arguments
+remain frozen while inventory changes. This does not change game speed or grant items.
+
+For an explicit in-engine check after starting the updated server, stop the player and run:
+
+```cmd
+python tools/live_controller_smoke.py --gather iron-ore --count 2
+```
+
+This performs real movement/mining on the nearest charted matching resource and records
+its result in runtime/live-controller-smoke.json. It refuses to replace active controller
+work and requests a checkpoint afterward. It is a targeted reach/mining check, not proof
+that every production mechanic or the entire rocket objective is correct.

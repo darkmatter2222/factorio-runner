@@ -8,6 +8,7 @@ import time
 import uuid
 from pathlib import Path
 from ..config import write_json
+from ..rcon import BridgeRejected
 from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
 from .skills import compile_skill,position
@@ -19,7 +20,7 @@ INSPECT={'observe','resources','recipes','technology','scan','entity','spatial',
 
 
 class Controller:
-    def __init__(self,client,root,emit=None):
+    def __init__(self,client,root,emit=None,run_id=None):
         self.client=client;self.root=Path(root);self.path=self.root/'runtime/controller-state.json'
         self.emit_callback=emit or (lambda event:None)
         hello=client.request('hello')
@@ -30,7 +31,10 @@ class Controller:
         pending=(self.state.get('active') or {}).get('pending')
         if pending and 'receipt' in pending:
             receipt=client.request('action_status',{'id':pending['id']})
-            if receipt.get('status')!='done':raise RuntimeError('Persisted pending receipt is missing or uncertain in the live save; reconcile before resuming')
+            known_rejection=(pending['receipt'].get('reach_rejected') and receipt.get('status')=='failed' and
+                             receipt.get('error_code')=='out_of_reach' and receipt.get('outcome')=='not_started')
+            if receipt.get('status')!='done' and not known_rejection:raise RuntimeError('Persisted pending receipt is missing or uncertain in the live save; reconcile before resuming')
+        if run_id:self.state['run_id']=run_id
         self.observation=client.request('observe');self.state['min_tick']=self.observation['tick'];self.save()
         self._recover_short_smelt()
     def save(self):write_json(self.path,self.state)
@@ -145,13 +149,24 @@ class Controller:
         elif p['operation']!=operation or p['arguments']!=args:raise RuntimeError('Pending action differs from persisted intent')
         if 'receipt' not in p:
             self.event('action_started',action_id=p['id'],operation=operation,skill=a['name'],node=a['index']+1)
-            p['receipt']=self.client.request(operation,args,p['id']);self.record_entities(p['receipt']);self.save()
+            try:p['receipt']=self.client.request(operation,args,p['id'])
+            except BridgeRejected as exc:
+                # Retry only a typed precondition rejection corroborated by the
+                # persistent receipt. A generic failed handler can have partial effects.
+                if exc.code!='out_of_reach' or exc.outcome!='not_started':raise
+                evidence=self.client.request('action_status',{'id':p['id']})
+                if evidence.get('status')!='failed' or evidence.get('error_code')!='out_of_reach' or evidence.get('outcome')!='not_started':raise
+                p['receipt']={'reach_rejected':True,'failed_action_id':p['id'],'error':str(exc)}
+                self.event('action_rejected_without_effect',action_id=p['id'],operation=operation,reason='out_of_reach')
+            self.record_entities(p['receipt']);self.save()
             if operation=='craft':self.observation=self.client.request('observe')
         receipt=p['receipt']
         if not p.get('logged'):
             self.event('action_acknowledged',action_id=p['id'],operation=operation,
                        result={k:receipt[k] for k in ('status','moved','queued','partial','committed','already_in_reach') if k in receipt})
             p['logged']=True
+        if receipt.get('reach_rejected'):
+            a.pop('pending',None);return receipt
         if operation in ('walk','mine','approach') and not receipt.get('already_in_reach'):
             job=self.client.request('job')
             if job.get('action_id')!=p['id']:raise RuntimeError('Pending job identity changed; no automatic replay under new ID')
@@ -198,15 +213,36 @@ class Controller:
             ns['attempt']=ns.get('attempt',0)+1
             if ns['attempt']>2:raise RuntimeError('Cannot approach entity after three candidates')
             return False
+        if not result.get('already_in_reach'):
+            actual=self.client.request('entity',ref);self.record_entities(actual)
+            if actual.get('reachable') is not True:
+                ns['attempt']=ns.get('attempt',0)+1
+                if ns['attempt']>2:raise RuntimeError('Approach path ended without verified interaction reach')
+                self.event('approach_recovery',attempt=ns['attempt'],reason='reach_not_verified');return False
         return True
+    def _schedule_reach_recovery(self,ns,entity,result):
+        ns['reach_retries']=ns.get('reach_retries',0)+1
+        if ns['reach_retries']>2:raise RuntimeError('Interaction reach rejected after two verified reposition attempts')
+        ns['reach_recovery']={'entity':entity,'state':{}}
+        self.event('interaction_recovery',attempt=ns['reach_retries'],failed_action_id=result['failed_action_id'],reason='out_of_reach')
     def _gather(self,node,ns):
         stock=inventory_counts(self.observation['character']['inventory'])
         ns.setdefault('target_count',stock[node['item']]+node['count'])
         if stock[node['item']]>=ns['target_count'] and not self.state['active'].get('pending'):return True
         if ns.get('batches',0)>=12:raise RuntimeError('Gather budget exhausted before requested inventory delta')
-        result=self._perform('mine',{'name':node['resource'],'position':node['position'],'ticks':600})
+        ns.setdefault('batch_count',min(500,ns['target_count']-stock[node['item']]))
+        mine_args={'name':node['resource'],'position':node['position'],'ticks':600,'item':node['item'],'count':ns['batch_count']}
+        pending=self.state['active'].get('pending')
+        if pending and pending['operation']=='mine':mine_args=pending['arguments']
+        result=self._perform('mine',mine_args)
         if result is None:return False
+        if result.get('reach_rejected'):
+            self._schedule_reach_recovery(ns,{'name':node['resource'],'position':node['position']},result);return False
+        if result.get('job_failure',{}).get('reason')=='out_of_reach':
+            ns.pop('batch_count',None)
+            self._schedule_reach_recovery(ns,{'name':node['resource'],'position':node['position']},{'failed_action_id':result['job_failure']['action_id']});return False
         if result.get('job_failure'):raise RuntimeError('Mining blocked: '+json.dumps(result['job_failure']))
+        ns.pop('batch_count',None)
         ns['batches']=ns.get('batches',0)+1
         if stock[node['item']]<=ns.get('last_count',-1):raise RuntimeError('Mining made no measured progress; survey another resource tile')
         ns['last_count']=stock[node['item']];return False
@@ -325,7 +361,7 @@ class Controller:
                 if job.get('status')=='running' and job.get('action_id')==a['pending']['id']:
                     self.client.request('cancel',{},'controller-block-'+uuid.uuid4().hex)
             except Exception:
-                self.state['paused']=True
+                self.state['paused']=True;self.state['pause_reason']='Could not reconcile or cancel the owned job after a blocked skill'
         if status=='blocked':
             failures=self.state.setdefault('failures',{});key=a.get('signature',a['id']);failures[key]=failures.get(key,0)+1
             while len(failures)>64:failures.pop(next(iter(failures)))
@@ -359,6 +395,10 @@ class Controller:
                 else:a.pop('verified_since',None);self.save()
                 return
             node=a['nodes'][a['index']];ns=a['node_state'];kind=node['kind'];done=False
+            if ns.get('reach_recovery'):
+                recovery=ns['reach_recovery']
+                if self._approach({'entity':recovery['entity']},recovery['state']):ns.pop('reach_recovery')
+                self.save();return
             if kind=='navigate':done=self._navigate(node,ns)
             elif kind=='approach':done=self._approach(node,ns)
             elif kind=='gather':done=self._gather(node,ns)
@@ -372,6 +412,9 @@ class Controller:
             else:
                 result=self._perform(node['operation'],self.resolve(node['arguments']))
                 if result is not None:
+                    if result.get('reach_rejected'):
+                        target={k:v for k,v in self.resolve(node['arguments']).items() if k in ('name','position','unit_number')}
+                        self._schedule_reach_recovery(ns,target,result);self.save();return
                     if result.get('job_failure'):raise RuntimeError('Action job failed: '+json.dumps(result['job_failure']))
                     if node.get('bind'):a['bindings'][node['bind']]=result
                     done=True
@@ -381,7 +424,10 @@ class Controller:
         except Exception as exc:
             # Preserve unknown receipt outcome and stop this plan; never silently retry a mutation.
             if a.get('pending') and 'receipt' not in a['pending']:
-                self.state['paused']=True  # Outcome unknown: preserve ID and require reconciliation.
+                self.state['paused']=True
+                reason=('Bridge rejected a handler; effects are not certified absent' if isinstance(exc,BridgeRejected) else 'Action outcome uncertain after missing receipt')
+                self.state['pause_reason']=reason+'; inspect action '+a['pending']['id']+' before resuming'
+                self.event('paused',reason=self.state['pause_reason'])
             self.finish('blocked',str(exc)[:1000])
     def pause(self,reason='User paused'):
         self.state['paused']=True;self.state['pause_reason']=reason;a=self.state['active'];job=self.client.request('job')
