@@ -1,3 +1,15 @@
+## More responsive gameplay (bridge revision 6)
+
+32-step player turns replace eight-step forced summaries. The repeated goal is 74%
+shorter. Work orders return compact results and wait for running jobs without repeated
+model polling; game_wait_for_change returns meaningful live changes at a 0.5-second
+polling interval, bounded to 10 seconds. Full order history stays on disk.
+
+This also fixes furnace lookup by unit ID and false repeated-abandon rejections.
+After checkpointing and safely stopping the repo server, pull main, restart OpenCode
+and the existing world, then reload `/goal forever goal.md`. Keep runtime and saves.
+See [feedback details and limits](docs/PLAYER_HARNESS.md#revision-6-feedback-and-context-pressure).
+
 ## Setup failure hotfix
 
 If setup previously stopped with "Node.js 24 or newer is required", pull main and run

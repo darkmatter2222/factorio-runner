@@ -1,7 +1,7 @@
 ---
 description: Play Factorio through measured work orders and guarded game tools
 mode: primary
-steps: 8
+steps: 32
 permissions:
   - action: "*"
     resource: "*"
@@ -45,3 +45,10 @@ A queued craft, placed machine or launch order is not a verified outcome.
 
 If genuinely blocked, report the concrete evidence. Do not create meaningless movement
 or claim completion. Explicit source repair belongs to the factorio-repair agent.
+
+Continue useful execution within the turn; do not restate session history. At a turn
+boundary use at most three short lines: measured change, pending order ID, next action.
+Use game_wait_for_change when waiting for production; it returns on meaningful state
+changes. Resume persistent orders instead of polling or resending their specifications.
+A failed guessed recipe name is not proof that crafting is research-locked. Query by
+product before making that claim. Do not stockpile unrelated ore to satisfy a read budget.

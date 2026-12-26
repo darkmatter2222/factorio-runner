@@ -1,4 +1,4 @@
-# Player harness, revision 5
+# Player harness, revision 6
 
 The default OpenCode agent is `factorio`. Its system prompt replaces the generic
 coding prompt while retaining project rules. Gameplay uses typed MCP tools; shell,
@@ -61,13 +61,13 @@ restart; it cannot hot-replace Lua in a running save. To adjust the follower cam
 
 ## OpenCode supervision
 
-The project plugin uses the pinned SDK's context, compaction and tool hooks. Four
+The project plugin uses the pinned SDK's context, compaction and tool hooks. Eight
 investigation reads or 90 seconds of investigation trigger recovery guidance and
 restrict further research. Two identical failures block another attempt even with a
 changed action ID. Counters persist outside conversation context. Successful actions
 reset investigation budgets; this is not a claim of a verified milestone.
 
-The primary agent has eight model steps per turn, allowing MasterGoal to schedule
+The primary agent has 32 model steps per turn, allowing MasterGoal to schedule
 its next continuation. Model generation receives a 3,072-token output ceiling. A
 60-second host timer interrupts an overdue model request only when no tool is active.
 It records a reconciliation message and pauses; it deliberately does not create a
@@ -117,3 +117,35 @@ Primary API references reviewed for this revision:
 - https://opencode.ai/docs/plugins/
 - https://lua-api.factorio.com/latest/concepts/GameViewSettings.html
 - https://lua-api.factorio.com/latest/classes/LuaEntity.html
+
+## Revision 6: feedback and context pressure
+
+The uploaded gameplay transcript showed eight-step turn endings, not evidence of
+context-window compaction. The player now has 32 steps per turn. The repeated goal
+is 1,027 characters (previously 3,880), with long-lived procedure in the agent/skill.
+Three-line handoffs replace repeated session retrospectives. This reduces avoidable
+context growth; it does not disable needed context compaction or increase model capacity.
+
+Work-order calls keep full plans/results on disk and return compact evidence. A job
+can wait up to 30 seconds within the order's 35-second call budget, avoiding repeated
+five-second model round trips. game_wait_for_change checks live state every 0.5 seconds
+for up to 10 seconds and returns on changed inventory, position, health, job, research,
+launches or production counters. It performs no mutation or autonomous scheduling.
+Network/RCON latency adds to the polling interval; this is bounded feedback, not a
+hard-real-time guarantee or a continuous inbound event stream.
+
+Abandoning an order now reports abandoned rather than blocked; recovery for different
+order IDs no longer shares the same failed-call fingerprint. This resolves the false
+repeat-abandon rejection shown in the transcript.
+
+Factorio's get_entity_by_unit_number only resolves prototypes carrying the corresponding
+flag. Revision 6 caches observed/built LuaEntity references and recovers older runner
+builds through immutable build receipts. Identity, surface, charting and reach guards
+remain enforced. Inspect/scan can register an existing charted entity. No prototype
+flags or gameplay rules are changed. API reference:
+https://lua-api.factorio.com/latest/classes/LuaGameScript.html#get_entity_by_unit_number
+
+Upgrade: stop the goal, cancel the current character job, request a checkpoint and
+confirm it finished before shutting down this repository's Factorio server/viewer.
+Pull main and restart OpenCode; restart the existing world to load revision 6. Reload
+`/goal forever goal.md` so MasterGoal saves the shorter prompt. Keep runtime and saves.

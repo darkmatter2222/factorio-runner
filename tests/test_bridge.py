@@ -98,6 +98,21 @@ class BridgeTests(unittest.TestCase):
         self.lua.execute('entity.fluidbox_neighbours=nil')
         self.assertEqual(len(self.call('spatial',{'entities':[{'unit_number':20}]})['result']['warnings']),1)
 
+    def test_build_receipt_resolves_furnace_without_lookup_flag(self):
+        self.lua.execute('entity.surface=surface;game.get_entity_by_unit_number=function() return nil end')
+        built=self.call('build',{'item':'stone-furnace','position':{'x':2,'y':0}},'build-furnace')
+        self.assertTrue(built['ok'],built)
+        self.lua.execute('storage.runner.entity_index=nil')  # Old-save migration through build receipt.
+        reply=self.call('approach',{'unit_number':20},'approach-old-furnace')
+        self.assertTrue(reply['ok'],reply);self.assertTrue(reply['result']['already_in_reach'])
+
+    def test_explicit_inspection_caches_unflagged_existing_entity(self):
+        self.lua.execute('entity.surface=surface;game.get_entity_by_unit_number=function() return nil end')
+        self.assertTrue(self.call('inspect',{'name':'stone-furnace','position':{'x':2,'y':0}})['ok'])
+        self.assertTrue(self.call('approach',{'unit_number':20})['ok'])
+        self.lua.execute('entity.valid=false;surface.find_entity=function() return nil end')
+        self.assertFalse(self.call('approach',{'unit_number':20},'invalid-target')['ok'])
+
     def test_wrong_world_cannot_mutate(self):
         self.assertFalse(self.call('craft',{'recipe':'gear','count':2},world='other')['ok'])
         self.assertEqual(self.g.crafted,0)

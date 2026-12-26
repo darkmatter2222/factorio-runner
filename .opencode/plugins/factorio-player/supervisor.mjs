@@ -1,10 +1,12 @@
 function fingerprint(tool,input) {
-  return JSON.stringify([tool,input],(key,value)=>['action_id','order_id'].includes(key)?undefined:value);
+  const keys=/game_(resume_order|abandon_order)$/.test(tool)?['action_id']:['action_id','order_id'];
+  return JSON.stringify([tool,input],(key,value)=>keys.includes(key)?undefined:value);
 }
 // Pure policy core. No prompts, timers or game mutations: MasterGoal owns continuation.
-export const defaults = { reads: 4, repeats: 2, investigationMs: 90000, generationMs: 60000, maxTokens: 3072 };
+export const defaults = { reads: 8, repeats: 2, investigationMs: 90000, generationMs: 60000, maxTokens: 3072 };
 export const safeTools = ['game_brief','game_read','game_public_status','game_material_plan','game_build_sites','game_spatial','recall','remember','skill','websearch','webfetch','mastergoal_status'];
 export function kind(name) {
+  if (/game_wait_for_change$/.test(name)) return 'wait';
   if (/game_public_status$/.test(name)) return 'status';
   if (/game_(walk|approach|mine|craft|transfer|build|execute_order|resume_order|abandon_order|supply_machine|collect_machine|smelt_cell|research|set_recipe|rotate|launch|cancel|checkpoint|pickup|register_module)$/.test(name) || /ensure_world_running$/.test(name)) return 'action';
   if (/game_(brief|read|material_plan|build_sites|spatial)$|recall$|remember$|skill$|websearch$|webfetch$|subagent$|wait_and_observe$|calculate_production$|plan_template$|render_map$/.test(name)) return 'read';

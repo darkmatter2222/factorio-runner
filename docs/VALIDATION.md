@@ -1,3 +1,11 @@
+# Revision 6 validation
+
+109 Python/Lua/MCP tests and 8 Node plugin tests passed; TypeScript type-check passed.
+New cases cover bounded state-change feedback, compact evidence handoff, unflagged
+entity lookup through old build receipts/inspection, invalid cached entities, and
+independent order-recovery fingerprints. Tests use mocks, not the live Factorio engine.
+No measured end-to-end speedup or real-time latency guarantee is claimed.
+
 # Setup failure regression
 
 103 Python/Lua/MCP tests passed after the setup fix, including seven new setup tests.

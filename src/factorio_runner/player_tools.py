@@ -5,7 +5,10 @@ from .config import ROOT
 from .locking import file_lock
 from .steps import step
 from .factory_plan import material_plan, inventory_counts
-from .orders import run_order, release_order
+from .orders import run_order as _run_order, release_order, compact_order
+
+def run_order(*args,**kwargs):
+    return compact_order(_run_order(*args,**kwargs))
 
 
 def register(mcp):
@@ -139,4 +142,10 @@ def register(mcp):
     def game_resume_order(order_id:str)->dict:
         """Resume exact persisted work-order intent without resending its actions. World/rollback guards and original receipt IDs remain enforced."""
         from .orders import resume_order
-        return resume_order(order_id)
+        return compact_order(resume_order(order_id))
+
+    @mcp.tool()
+    def game_wait_for_change(max_seconds:float=10)->dict:
+        """Wait up to 10 seconds for inventory, job, health, research or launch changes; return compact measured deltas. Does not speed up the game. Useful while production runs."""
+        from .feedback import wait_for_change
+        return wait_for_change(Client(),max_seconds)

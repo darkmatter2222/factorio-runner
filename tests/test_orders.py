@@ -56,3 +56,12 @@ class OrdersTests(unittest.TestCase):
         c=Mock();c.request.return_value={'status':'done','result':{'moved':3}}
         self.assertFalse(verify(c,[{'kind':'transferred','action_id':'one-1','minimum':4}],{})[0]['passed'])
         self.assertTrue(verify(c,[{'kind':'transferred','action_id':'one-1','minimum':3}],{})[0]['passed'])
+
+    def test_compact_handoff_keeps_evidence_without_repeating_plan(self):
+        from factorio_runner.orders import compact_order
+        row={'spec':{'objective':'Make iron','actions':[{'operation':'craft','arguments':{'recipe':'iron'}}]*64},
+             'status':'waiting','index':1,'pending_id':'one-1','last_result':self.result(),
+             'evidence':[{'check':self.checks[0],'passed':True,'actual':5}]}
+        out=compact_order(row)
+        self.assertNotIn('spec',out);self.assertEqual(out['pending_id'],'one-1')
+        self.assertEqual(out['actions_total'],64);self.assertTrue(out['checks'][0]['passed'])

@@ -75,7 +75,7 @@ def run_order(order_id,objective,actions,checks,root=ROOT,seconds=35,client=None
             row.update(status='active',pending_id=identity);save()  # Persist before side effect.
             try:
                 result=step(action['operation'],action['arguments'],identity,
-                            timeout=max(0,min(5,deadline-time.monotonic())),client=client)
+                            timeout=max(0,min(30,deadline-time.monotonic())),client=client)
             except Exception as exc:
                 # Outcome may have committed; retain exact ID/args for inspection, never invent a retry.
                 row.update(status='blocked',reason=str(exc),recovery='Inspect action_status for pending_id and live state before creating a corrected order.');save();return row
@@ -103,7 +103,7 @@ def release_order(order_id,root=ROOT):
         path=root/'runtime/work-orders.json';db=json.loads(path.read_text())
         if db['world']!=hello['world_id']:raise RuntimeError('World mismatch')
         db['orders'][order_id]['status']='blocked';db['orders'][order_id]['reason']='explicitly_abandoned'
-        write_json(path,db);return db['orders'][order_id]
+        write_json(path,db);return {'order_id':order_id,'status':'abandoned','reason':'explicitly_abandoned'}
 
 
 def resume_order(order_id,root=ROOT):
@@ -121,3 +121,21 @@ def order_summary(root,world):
     return [{'order_id':key,'objective':row['spec']['objective'],
              **{k:row[k] for k in ('status','index','pending_id','reason') if k in row}}
             for key,row in list(db['orders'].items())[-16:]]
+
+
+def compact_order(row):
+    """Model-facing handoff; complete intent/results remain in work-orders.json."""
+    result={k:row[k] for k in ('status','reason','recovery','index','pending_id','min_tick','order_ids') if k in row}
+    spec=row.get('spec',{})
+    if spec:result.update(objective=spec['objective'],actions_total=len(spec['actions']))
+    last=row.get('last_result')
+    if last:
+        observation=last['observation'];character=observation.get('character',{})
+        result['live_result']={'tick':observation['tick'],'position':character.get('position'),
+            'inventory':character.get('inventory'), 'job':last.get('job'),
+            'craft_pending':last['craft_pending'],'receipt':last['receipt']}
+    if 'evidence' in row:
+        result['checks']=[{'check':e['check'],'passed':e['passed'],
+            'actual':e['actual'] if isinstance(e['actual'],(int,float,bool,str)) else 'See original receipt/live inspection'} for e in row['evidence']]
+    result['note']='Persisted order result; resume by order ID. Full plan/history stays on disk. Reconcile live state after restart.'
+    return result

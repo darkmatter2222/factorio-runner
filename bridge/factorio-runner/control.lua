@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 5
+local REVISION = 6
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true}
 local function state()
@@ -31,10 +31,29 @@ local function charted(p)
   local c=actor()
   return c.force.is_chunk_charted(c.surface, {math.floor(p.x/32),math.floor(p.y/32)})
 end
+local function find_unit(id)
+  local s=state();local c=actor();s.entity_index=s.entity_index or {}
+  local e=s.entity_index[id]
+  if e and e.valid and e.unit_number==id then return e end
+  e=game.get_entity_by_unit_number(id)
+  -- Vanilla buildings need not have the get-by-unit-number prototype flag.
+  -- Recover old-save references from immutable build receipts without a global scan.
+  if not e then
+    for _,receipt in pairs(s.receipts) do
+      local ref=receipt.result
+      if receipt.status=='done' and ref and ref.committed and ref.unit_number==id and ref.position and ref.name then
+        local candidate=c.surface.find_entity(ref.name,ref.position)
+        if candidate and candidate.valid and candidate.unit_number==id then e=candidate;break end
+      end
+    end
+  end
+  if e and e.valid then s.entity_index[id]=e;return e end
+  s.entity_index[id]=nil
+end
 local function entity(a)
   local c=actor()
   if a.unit_number and not a.position then
-    local found=game.get_entity_by_unit_number(integer(a.unit_number,1,1000000000))
+    local found=find_unit(integer(a.unit_number,1,1000000000))
     assert(found and found.valid and found.surface==c.surface and charted(found.position),'Entity unavailable or uncharted')
     if a.name then assert(found.name==a.name,'Entity identity changed') end
     return found
@@ -45,11 +64,13 @@ local function entity(a)
   local e=c.surface.find_entity(a.name,p)
   assert(e and e.valid, 'Entity missing or changed; observe again')
   if a.unit_number then assert(e.unit_number==a.unit_number,'Entity identity changed') end
+  if e.unit_number then local s=state();s.entity_index=s.entity_index or {};s.entity_index[e.unit_number]=e end
   return e
 end
 local function reachable(e) assert(actor().can_reach_entity(e),'Out of reach; walk closer first') end
 local function inventory(inv) return inv and inv.valid and inv.get_contents() or {} end
 local function reference(e)
+  if e.unit_number then local s=state();s.entity_index=s.entity_index or {};s.entity_index[e.unit_number]=e end
   return {name=e.name,type=e.type,position=e.position,unit_number=e.unit_number}
 end
 local function describe(e)
@@ -270,7 +291,7 @@ local function machine_blockers()
     not_connected_to_electric_network='Connect this machine to the electric network.'}
   for i=1,math.min(#ids,128) do
     local ok,err=pcall(function()
-      local e=game.get_entity_by_unit_number(ids[i])
+      local e=find_unit(ids[i])
       if not e or not e.valid then return end
       local label=nil
       for name,code in pairs(defines.entity_status) do if e.status==code then label=name;break end end
@@ -314,7 +335,7 @@ handlers.scan=function(a)
   end)
   local out={}
   for i=offset+1, math.min(#found,offset+limit) do
-    local e=found[i]
+    local e=found[i];reference(e) -- Cache charted entities for unit-ID tools.
     out[#out+1]={name=e.name,type=e.type,position=e.position,direction=e.direction,
       unit_number=e.unit_number,bounds=e.bounding_box,amount=e.type=='resource' and e.amount or nil}
   end

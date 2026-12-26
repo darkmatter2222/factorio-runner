@@ -167,3 +167,16 @@ Publish game_public_status at task changes: public objective, current action, co
 blocker and measured outcome. The spectator panel remains available during follow mode.
 No hidden reasoning belongs in commentary. Use research, checkpoint, register_module
 and cancel typed tools as appropriate. Stop means cancel + checkpoint, not kill servers.
+
+# Live feedback and compact handoff
+
+The player has 32 model steps per turn; continue acting instead of writing a retrospective
+at every small step. End a turn with at most three short lines: measured delta, pending
+order ID and next action. MasterGoal's repeated goal is intentionally short.
+Work-order tools return compact results; full immutable plans and receipts remain on disk.
+Resume by order ID. A bounded job can wait up to 30 seconds inside an order call without
+another model round trip. For production, game_wait_for_change waits at most 10 seconds,
+checking every half-second for inventory, position, health, job, research, launch or
+force production changes. It returns immediately on a change. Production counters are
+force-wide and do not prove which machine produced an item; inspect the relevant machine.
+Do not use repeated mining or pointless walking merely to clear an investigation budget.
