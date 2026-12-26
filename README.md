@@ -190,3 +190,14 @@ world or password is rejected. Change ports in config deliberately before starti
 Implementation references: [Factorio command line](https://wiki.factorio.com/Command_line_parameters),
 [2.0.72 runtime API](https://lua-api.factorio.com/2.0.72/index-runtime.html),
 [MasterGoal](https://github.com/darkmatter2222/opencode_mastergoal).
+
+## Follow the AI with the camera
+
+With the Steam viewer connected, run `python runner.py follow`. If multiple viewers
+are connected, use `python runner.py follow --player darkmatter2222`.
+The camera tracks the AI character using Factorio's cutscene controller for up to
+24 hours by default. `python runner.py unfollow` exits that mode and returns to normal
+control. `--seconds N` sets a shorter or longer duration (maximum seven days).
+This is a camera-only host operation; it does not move, teleport or take control of the AI.
+It works with the running bridge and needs no mod reload. Lua-mock tests cover the
+controller request; actual camera behavior still needs live confirmation.
