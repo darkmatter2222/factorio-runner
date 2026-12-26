@@ -27,6 +27,9 @@ def main():
     s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
     for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor']:
         sub.add_parser(name)
+    for name in ['follow','unfollow']:
+        camera=sub.add_parser(name);camera.add_argument('--player')
+        if name=='follow':camera.add_argument('--seconds',type=int,default=86400)
     sub.add_parser('recall')
     m=sub.add_parser('remember');m.add_argument('key');m.add_argument('--value',required=True)
     c=sub.add_parser('call');c.add_argument('operation');c.add_argument('--args',default='{}');c.add_argument('--id')
@@ -41,6 +44,9 @@ def main():
         elif args.command=='watch':launch_viewer(ROOT,load());out={'steam_launch_requested':True}
         elif args.command=='viewer-command':
             cfg=load();out={'binary':cfg['binary'],'arguments':viewer_arguments(ROOT,cfg)}
+        elif args.command in ('follow','unfollow'):
+            from .viewer import set_follow
+            out=set_follow(player=args.player,follow=args.command=='follow',seconds=getattr(args,'seconds',86400))
         elif args.command=='attach':out=Client().request('hello')
         elif args.command=='observe':out=Client().request('observe')
         elif args.command in ('recall','remember'):
