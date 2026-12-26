@@ -113,4 +113,23 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.call('craft',{'recipe':'gear','count':-1})['ok'])
         self.assertFalse(self.call('walk',{'position':{'x':'north','y':0}},ident='walk')['ok'])
 
+    def test_factorio_21_recipe_categories(self):
+        self.lua.execute("""
+        script.active_mods.base='2.1.28'
+        force.recipes={gear=setmetatable({enabled=true,categories={'crafting'},energy=.5,
+          ingredients={},products={}}, {__index=function(_,k) error('Invalid 2.1 recipe property: '..k) end})}
+        """)
+        reply=self.call('recipes',{'name':'gear'})
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result'][0]['categories'],['crafting'])
+
+    def test_factorio_20_recipe_categories(self):
+        self.lua.execute("""
+        force.recipes={gear=setmetatable({enabled=true,category='crafting',additional_categories={},
+          energy=.5,ingredients={},products={}}, {__index=function(_,k) error('Invalid 2.0 recipe property: '..k) end})}
+        """)
+        reply=self.call('recipes',{'name':'gear'})
+        self.assertTrue(reply['ok'],reply)
+        self.assertEqual(reply['result'][0]['categories'],['crafting'])
+
 if __name__=='__main__':unittest.main()
