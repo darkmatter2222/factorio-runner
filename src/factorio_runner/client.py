@@ -1,0 +1,38 @@
+import json
+from pathlib import Path
+import uuid
+from .config import ROOT, load
+from .rcon import Rcon
+
+READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement'}
+ACTIONS = {'walk', 'mine', 'craft', 'build', 'transfer', 'set_recipe', 'research', 'rotate', 'launch', 'cancel', 'register_module', 'checkpoint'}
+
+class Client:
+    def __init__(self, root=ROOT):
+        self.root = Path(root)
+        self.cfg = load(self.root)
+        password = (self.root / 'runtime/rcon-password.txt').read_text().strip()
+        self.rcon = Rcon(self.cfg['host'], self.cfg['rcon_port'], password)
+
+    def request(self, operation, args=None, action_id=None):
+        if operation not in READS | ACTIONS:
+            raise ValueError('Unsupported operation')
+        request = dict(op=operation, args=args or {}, world_id=self.cfg['world_id'])
+        if operation in ACTIONS:
+            if not action_id:
+                raise ValueError('Mutations require a stable action_id; reuse it after a timeout')
+            request['id'] = action_id
+        result = self.rcon.call(request)
+        if operation == 'hello':
+            if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
+                raise RuntimeError('Wrong world or bridge protocol')
+            if result['game_version'] != self.cfg['game_version']:
+                raise RuntimeError('Game version differs from pinned configuration')
+        log = self.root / 'runtime/events.jsonl'
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(operation=operation, action_id=action_id, result=result)) + '\n')
+        return result
+
+    def bootstrap(self):
+        return self.rcon.call(dict(op='bootstrap', args={}, world_id=self.cfg['world_id'], id='bootstrap'))

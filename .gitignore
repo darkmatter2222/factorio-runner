@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.egg-info/
+runtime/
+runner.local.json
+opencode.json
+opencode.jsonc
+.mastergoal-runtime/
+goals/active.md
+goals/binding.json

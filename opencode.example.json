@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "factorio": {
+      "type": "local",
+      "command": ["python", "runner.py", "mcp"],
+      "enabled": true,
+      "timeout": 180000
+    }
+  }
+}

@@ -1,0 +1,60 @@
+# Validation and remaining acceptance gates
+
+Implementation session: 2026-12-26.
+
+## Executed in this development environment
+
+- Python standard-library test suite: **41 tests passed**, no skips with Lua test dependency installed.
+- Real Lua bridge parsed and executed in a Lua VM with mocked Factorio objects.
+- RCON socket tests used actual local TCP sockets and fragmented/multipart byte streams.
+- MCP stdio server started, initialized, and listed all nine tools through the MCP client.
+- Calling an observation tool without installation/configuration returned a tool error.
+- Python modules compiled successfully.
+
+These tests establish code behavior under the tested conditions. They do not establish
+that the Factorio engine accepts every call, that Steam joins, or that an LLM can finish a rocket.
+
+## Coverage
+
+| Area | Checked |
+|---|---|
+| RCON | Fragmentation, UTF-8 split across packets, multipart completion, bad authentication, truncated/oversized frames, malformed bridge replies, Lua string escaping |
+| Startup | Existing-world attachment, wrong-world rejection, patch-version mismatch, latest-save selection, no corrupt-save fallback, isolated mod/config paths, startup lock |
+| Persistence | Idempotent configuration, secret outside config, world-scoped memory, required action IDs |
+| Bridge | Duplicate/conflicting IDs, failed receipts, item consumption/refund, reach guard, module protection, one active character job, blocked/no-progress path, cancellation, bounded arguments |
+| Evidence | New event accepted, old launch rejected, wrong identities/force rejected, rollback rejected, launch order rejected, runner-owned silo filtering |
+| Planning | Recipe yield and machine speed arithmetic, rotations/bill of materials, nonfinite coordinates rejected, SVG label escaping |
+
+## Not executed here
+
+This environment has no Steam/Factorio binary. The official headless download returned
+HTTP 403, so live engine validation could not be performed. No game binary was substituted,
+no test was relabeled as live, and no rocket launch is claimed.
+
+| Gate | Required evidence | Status |
+|---|---|---|
+| Steam cold start | Closed client -> isolated world -> bridge -> joined Steam viewer | Pending on user's machine |
+| Live read suite | `python tools/live_smoke.py` writes successful runtime/live-smoke.json | Pending |
+| Live job/receipt | `python tools/live_smoke.py --exercise` finishes bounded same-position walk and receipt replay | Pending |
+| Production mechanics | Mine/craft/build/fuel/power/transfer/research each succeed and produce measured inventory/production changes | Pending |
+| Restart | Finished save, stop server, resume same world/character/modules/receipts | Pending |
+| Autonomous rocket | Actual finished launch from runner-built silo, measured with no human help | Pending |
+| Long-running play | Further verified production/launch milestones across context compaction and reconnects | Pending |
+
+Run the live read suite before prolonged play on a new version. The startup tool itself
+also checks observation, scan, recipe, technology and evidence serializers before returning
+ready. Never weaken a failing verifier or reset a failed world to call a gate passed.
+
+## Limits relevant to reliability
+
+- The plugin is a continuation mechanism, not proof that the model's plan will succeed.
+- Forever mode intentionally does not run finite acceptance contracts. Use optional finite
+  mode for a host-verified launch milestone.
+- Protected module bounds are conservative. Replacement/decommissioning is not yet exposed.
+- A full inferred fluid/power/material graph, automatic layout optimizer and advanced
+  blueprint library are future extensions; current named module dependencies are declared.
+- Real simulation movement/crafting of the scripted character needs engine validation.
+- Autosave/checkpoint requests are not atomic transactions with local memory. Reconcile
+  live state after a crash; recent progress can be lost since the last finished save.
+- The guard layer shares OS permissions and RCON access with the agent. It is not an
+  adversarial security boundary. Do not treat a modded automation run as Steam-achievement evidence.

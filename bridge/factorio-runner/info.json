@@ -1,0 +1,1 @@
+{"name":"factorio-runner","version":"0.1.0","title":"Factorio Runner","author":"darkmatter2222","factorio_version":"2.0","dependencies":["base >= 2.0.0"],"description":"Guarded character API and persistent rocket evidence for OpenCode."}
