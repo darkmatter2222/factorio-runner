@@ -1,5 +1,11 @@
 # Launch rockets and keep improving the factory
 [factorio-player]
+[rocket-prerequisites]
+
+Use the current planning.prerequisite step when supplied. The controller can execute a
+bounded prerequisite if planning stalls. Check technology credit after a trigger craft.
+If the craft succeeded without credit, do not craft the same trigger again. Work on power
+and report the specific credit problem.
 
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,
 then electricity, automated science, oil processing, advanced materials and a rocket.

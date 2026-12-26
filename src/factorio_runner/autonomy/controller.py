@@ -46,9 +46,11 @@ class Controller:
         path=self.root/'runtime/controller-events.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('a',encoding='utf-8') as f:f.write(json.dumps(event)+'\n')
         self.emit_callback(event)
-    def public(self,action,objective=None):
+    def public(self,action,objective=None,*,outcome=None,blocker=None):
         args={'action':action[:200]}
         if objective:args['objective']=objective[:200]
+        if outcome is not None:args['outcome']=outcome[:200]
+        if blocker is not None:args['blocker']=blocker[:200]
         try:self.client.request('announce',args,'controller-public-'+uuid.uuid4().hex)
         except Exception as exc:self.event('hud_warning',error=str(exc)[:300])
     def record_entities(self,value):
@@ -103,12 +105,12 @@ class Controller:
         active=self.state['active'];c=self.observation['character']
         return {'world_id':self.state['world_id'],'tick':self.observation['tick'],'paused':self.state['paused'],
             'playbooks':list(BOOKS),'character':c,'research':self.observation.get('research'),'launch_count':self.observation.get('launch_count'),
-            'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
+            'trigger_attempts':self.state.get('trigger_attempts',{}),'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
             'diagnostics':self.observation.get('diagnostics'),
             'active':None if not active else {k:active.get(k) for k in ('id','name','objective','index','status','reason','reserved')},
             'entities':list(self.state['entities'].values())[-32:],'connections':self.state.get('connections',[])[-64:],'modules':self.observation.get('modules',{}),'notes':self.state['notes'],
             'recent_events':self.state['events'][-6:],'recent_tasks':self.state['history'][-5:]}
-    def submit(self,name,args,objective):
+    def submit(self,name,args,objective,*,prerequisite=None):
         if self.state['paused']:raise RuntimeError('Controller paused')
         if self.state['active']:raise RuntimeError('One active skill only')
         job=self.client.request('job')
@@ -118,6 +120,28 @@ class Controller:
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
         reserved={}
+        if name=='research':
+            live=self.client.request('technology',{'name':args['technology']})
+            if len(live)!=1 or live[0].get('name')!=args['technology']:
+                raise ValueError('Unknown research. Select a live technology.')
+            tech=live[0]
+            if tech.get('trigger') or tech.get('research_mode')=='trigger':
+                raise ValueError('Trigger cannot be queued. Perform the live prerequisite: '+json.dumps(tech.get('trigger')))
+            if tech.get('researched') or tech.get('enabled') is False or tech.get('missing_prerequisites'):
+                raise ValueError('Research unavailable or already finished. Recheck the live technology frontier.')
+        if name=='craft':
+            if any(t['recipe']==args['recipe'] and t.get('credited') is not True
+                   for t in self.state.get('trigger_attempts',{}).values()):
+                raise ValueError('Trigger craft already completed without verified credit. Inspect technology and work on a different prerequisite.')
+            recipes=self.client.request('recipes',{'name':args['recipe']})
+            if len(recipes)!=1 or recipes[0]['name']!=args['recipe'] or not recipes[0]['enabled']:
+                raise ValueError('Recipe unavailable. Check live unlocks before crafting.')
+            recipe=recipes[0]
+            if recipe.get('categories') and 'crafting' not in recipe['categories']:
+                raise ValueError('Use a machine for this recipe')
+            if recipe.get('ingredients') and 'categories' in recipe:
+                need={i['name']:i['amount']*args['count'] for i in recipe['ingredients']}
+                self._require_materials(name,args,need)
         if name=='smelt':
             _,reserved=self._smelt_plan(plan['nodes'][-1])
             self._require_materials(name,args,reserved)
@@ -141,6 +165,8 @@ class Controller:
             plan['layout_preflight']=projection
         plan.update(signature=signature,id=uuid.uuid4().hex,objective=objective,status='running',index=0,sequence=0,node_state={},bindings={},
                     start_tick=self.observation['tick'],progress_tick=self.observation['tick'],baseline=copy.deepcopy(self.observation),reserved=reserved)
+        if prerequisite:
+            plan['prerequisite']=prerequisite
         if self.state.get('blocker',{}).get('skill')==name:self.state.pop('blocker',None)
         self.state['active']=plan;self.state['revision']+=1;self.save()
         self.event('skill_started',id=plan['id'],name=name,objective=objective);self.public('Executing '+name,objective)
@@ -381,6 +407,15 @@ class Controller:
         return {'check':c,'actual':actual,'passed':passed}
     def finish(self,status,reason=None,evidence=None):
         a=self.state['active']
+        task=a.get('prerequisite',{})
+        if status=='completed' and task:
+            delta=changes(a['baseline'],self.observation).get('inventory_delta',{})
+            self.event('prerequisite_completed',target=task['target'],skill=a['name'],inventory_delta=delta)
+            if task['mode']=='craft-item' and a['name']=='craft' and delta.get(task['target'],0)>0:
+                tech=task['technology']
+                self.state.setdefault('trigger_attempts',{})[tech]={
+                    'item':task['target'],'crafted_tick':self.observation['tick'],'skill_id':a['id'],
+                    'recipe':a['arguments']['recipe'],'credited':None}
         if status=='blocked' and a.get('pending'):
             try:
                 job=self.client.request('job')
@@ -395,7 +430,14 @@ class Controller:
         # Preserve full failed/successful intent in separate files, bounded context summaries only.
         write_json(self.root/'runtime/skills'/ (a['id']+'.json'),a)
         self.state['history']=(self.state['history']+[row])[-30:];self.state['active']=None;self.state['revision']+=1
-        self.event('skill_'+status,**row);self.public(status+': '+a['name']);self.save()
+        self.event('skill_'+status,**row)
+        if status=='completed':
+            delta=changes(a['baseline'],self.observation).get('inventory_delta',{})
+            gained=', '.join(f'+{v} {k}' for k,v in delta.items() if v>0)
+            self.public('Completed '+a['name'],outcome=gained or a['name']+' completed',blocker='')
+        else:
+            self.public(status+': '+a['name'],blocker=(reason or status).encode()[:200].decode(errors='ignore'))
+        self.save()
     def tick(self):
         old=self.observation;self.observation=self.client.request('observe')
         if self.observation['tick']<self.state['min_tick']:raise RuntimeError('World tick rolled back during execution')

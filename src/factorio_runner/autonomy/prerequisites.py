@@ -1,0 +1,183 @@
+"""Pick one bounded, executable prerequisite from a live rocket research graph."""
+import math
+import hashlib
+import json
+
+from ..factory_plan import inventory_counts, material_plan
+from ..rcon import BridgeRejected
+from .knowledge import technology_frontier
+
+
+def candidate(name, **args):
+    return {'name': name, 'arguments': args}
+
+
+def failed(c, step):
+    signature = hashlib.sha256(json.dumps([step['name'], step['arguments']], sort_keys=True).encode()).hexdigest()
+    return c.state.get('failures', {}).get(signature, 0) >= 2
+
+
+def distance(origin, ref):
+    p = ref['position']
+    return math.hypot(p['x'] - origin['x'], p['y'] - origin['y'])
+
+
+def gather(c, item, count):
+    if item not in ('iron-ore', 'copper-ore', 'coal', 'stone'):
+        return None
+    groups = c.client.request('resources', {'name': item, 'radius': 512})['resources']
+    tiles = groups.get(item, {}).get('nearest', [])
+    for tile in tiles:
+        if tile.get('name') == item and tile.get('amount', 0) > 0:
+            step = candidate('gather', resource=item, position=tile['position'],
+                             count=min(count, tile['amount'], 12))
+            if not failed(c, step):
+                return step
+    return None
+
+
+def furnace_step(c, stock, ore, plate, count):
+    # Only runner-owned machines from current diagnostics. Never choose by stale ID.
+    refs = c.observation.get('diagnostics', {}).get('blockers', [])
+    here = c.observation['character']['position']
+    furnaces = [e for e in refs if e.get('name') in ('stone-furnace', 'steel-furnace')]
+    modules = c.observation.get('modules') or {}
+    protected = {unit for module in modules.values() for unit in module.get('entities', [])}
+    for ref in sorted(furnaces, key=lambda e: distance(here, e))[:8]:
+        unit = ref['unit_number']
+        if unit in protected:
+            continue
+        try:
+            e = c.client.request('entity', {'unit_number': unit})
+        except BridgeRejected:
+            continue
+        if e.get('unit_number') != unit or e.get('name') != ref['name'] or e.get('force') != 'player':
+            continue
+        inv = {i['name']: inventory_counts(i['items']) for i in e['inventories']}
+        source = inv.get('crafter_input', inv.get('furnace_source'))
+        output = inv.get('crafter_output', inv.get('furnace_result'))
+        fuel = inv.get('fuel')
+        if source is None or output is None or fuel is None:
+            continue
+        if e.get('status_name') not in ('no_fuel', 'no_ingredients', 'full_output'):
+            continue
+        if output[plate]:
+            name = 'crafter_output' if 'crafter_output' in inv else 'furnace_result'
+            return candidate('collect', unit_number=unit, inventory=name, item=plate,
+                             count=min(count, output[plate]))
+        if e['status_name'] == 'full_output' or any(output.values()) or any(n for k, n in source.items() if k != ore):
+            continue
+        if e.get('crafting_progress', 0) or (fuel and not fuel['coal']):
+            continue
+        # Short batches limit travel and allow the controller to verify output often.
+        batch = min(count, 10)
+        missing = batch - source[ore] - stock[ore]
+        if missing > 0:
+            return gather(c, ore, missing)
+        if not fuel['coal'] and not stock['coal']:
+            return gather(c, 'coal', 2)
+        step = candidate('smelt', unit_number=unit, ore=ore, product=plate,
+                         count=batch, fuel='coal', fuel_count=1)
+        if not failed(c, step):
+            return step
+    return None
+
+
+def material_step(c, recipes, stock, item, target):
+    plan = material_plan(item, target, recipes, stock)
+    if plan['blocked'] or any(k.startswith('fluid:') for k in plan['shortages']):
+        return None
+    if not plan['steps']:
+        return gather(c, item, plan['shortages'].get(item, 0)) if plan['shortages'] else None
+    first = plan['steps'][0]
+    recipe = next(r for r in recipes if r['name'] == first['recipe'])
+    if not recipe['enabled'] or len(recipe['products']) != 1:
+        return None
+    product = recipe['products'][0]
+    if product.get('independent_probability', 1) != 1 or product.get('probability', 1) != 1:
+        return None
+    if 'smelting' in first['categories']:
+        inputs = recipe['ingredients']
+        if len(inputs) != 1 or inputs[0]['amount'] != 1 or product.get('amount') != 1:
+            return None
+        if inputs[0]['name'] not in ('iron-ore', 'copper-ore'):
+            return None
+        return furnace_step(c, stock, inputs[0]['name'], product['name'], first['crafts'])
+    if 'crafting' not in first['categories']:
+        return None
+    count = min(first['crafts'], 20)
+    for ingredient in recipe['ingredients']:
+        name = ingredient['name']
+        needed = ingredient['amount'] * count - stock[name]
+        if needed > 0:
+            return gather(c, name, needed)
+    return candidate('craft', recipe=recipe['name'], count=count)
+
+
+def next_step(c):
+    """Recompute after every skill. Only the controller can submit a mutation."""
+    char = c.observation['character']
+    if char.get('crafting_queue') or (c.observation.get('job') or {}).get('status') == 'running':
+        return {'reason': 'Character is busy'}
+    stock = inventory_counts(char['inventory'])
+    blocker = c.state.get('blocker') or {}
+    if blocker.get('ready_to_collect') and blocker['skill']=='smelt':
+        args = blocker['arguments']
+        e = c.client.request('entity', {'unit_number': args['unit_number']})
+        for inv in e.get('inventories', []):
+            if inv['name'] in ('crafter_output', 'furnace_result') and inventory_counts(inv['items'])[args['product']] >= args['count']:
+                return {'target': args['product'], 'mode': 'collect', 'step': candidate('smelt', **args)}
+    technologies = c.client.request('technology')
+    for key, record in c.state.get('trigger_attempts', {}).items():
+        tech = next((t for t in technologies if t['name'] == key), None)
+        if tech and record['credited'] != tech['researched']:
+            record['credited'] = tech['researched']
+            c.event('trigger_verified' if record['credited'] else 'trigger_uncredited',
+                    technology=key, **record)
+            c.save()
+            if not record['credited']:
+                c.public('Checking research credit', blocker='Craft completed but '+key+' is still locked')
+    frontier = technology_frontier(technologies)
+    ready = frontier['ready']
+    if not ready:
+        return {'reason': 'No ready rocket prerequisite', 'remaining': frontier['remaining_count']}
+    recipes = c.client.request('recipes')
+    # Stock alone cannot establish that a craft trigger was credited.
+    for tech in ready:
+        trigger = tech.get('trigger') or {}
+        if trigger.get('type') != 'craft-item' or trigger.get('count', 1) != 1:
+            continue
+        item = trigger['item']
+        if isinstance(item, dict):
+            item = item['name']
+        if tech['name'] in c.state.get('trigger_attempts', {}):
+            continue
+        step = material_step(c, recipes, stock, item, stock[item] + 1)
+        if step:
+            return {'technology': tech['name'], 'target': item, 'mode': 'craft-item', 'step': step}
+
+    # Supply a bounded first batch for a real science dependency, never queue a trigger.
+    science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
+    for tech in sorted(science, key=lambda r: r.get('count') or 0):
+        for pack in tech['ingredients']:
+            item = pack['name']
+            target = min(10, tech['count'] * pack['amount'])
+            if stock[item] >= target:
+                continue
+            step = material_step(c, recipes, stock, item, target)
+            if step:
+                return {'technology': tech['name'], 'target': item, 'mode': 'science', 'step': step}
+
+    # An uncredited trigger must not produce an endless stream of labs. Prepare
+    # missing steam components for the observed powerless lab while Qwen plans.
+    refs = c.observation.get('diagnostics', {}).get('blockers', [])
+    if any(e.get('type') == 'lab' and e.get('status') == 'no_power' for e in refs):
+        for item, target in [('offshore-pump', 1), ('boiler', 1), ('steam-engine', 1),
+                             ('small-electric-pole', 4), ('pipe', 6)]:
+            if stock[item] >= target:
+                continue
+            step = material_step(c, recipes, stock, item, target)
+            if step:
+                return {'target': item, 'mode': 'power preparation', 'step': step}
+    return {'reason': 'No supported material step. Plan the required layout or inspect trigger credit.',
+            'ready': [t['name'] for t in ready], 'trigger_attempts': c.state.get('trigger_attempts', {})}

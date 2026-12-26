@@ -23,6 +23,8 @@ Known defects/rejected plans must not be retried unchanged. Respond with one con
 Inspect names: observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
 Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
 Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
+planning.prerequisite is derived from live technology, recipes and inventory. Prefer its exact step.
+A completed craft with credited=false is an unresolved trigger. Never repeat it to force credit.
 When blocker is present, resolve its missing prerequisites before returning to the rocket technology overview.
 Choose a smaller feasible batch or a supplied suggested skill; do not retry a rejected material plan unchanged.
 technology_frontier {target:"rocket-silo"} computes unfinished prerequisites from the live game; trigger research must be performed, not queued.
@@ -115,7 +117,7 @@ class Model:
         require_skill=context.get('planning',{}).get('require_skill',False)
         if require_skill:tool['function']['parameters']['properties']['kind']['enum']=['skill']
         instruction='\nExecution recovery mode: kind MUST be skill. Choose a grounded suggested skill or another verified executable skill, not inspect/note.' if require_skill else ''
-        example=({'kind':'skill',**context['planning']['suggested_skills'][0],'public_status':'Resolving the material shortage'} if require_skill else EXAMPLE)
+        example=({'kind':'skill',**context['planning']['suggested_skills'][0],'public_status':'Preparing the next prerequisite'} if require_skill else EXAMPLE)
         example.pop('basis',None)
         payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+instruction+'\nRequired decision example: '+json.dumps(example)+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
             {'role':'user','content':json.dumps({'goal':goal,'state':context},separators=(',',':'))}],

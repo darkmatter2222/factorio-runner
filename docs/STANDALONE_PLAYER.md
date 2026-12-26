@@ -82,7 +82,33 @@ sent to the viewer.
 One successor can be planned while an active skill finishes. It waits for verified
 completion and fresh submission checks; a failed/cancelled predecessor invalidates it.
 A dropped HTTP response, invalid tool call or truncated model output never becomes a
-game action. Repeated bad decisions pause instead of generating endless blocked turns.
+game action. Repeated invalid planning decisions enter recovery. Three consecutive model errors still pause the controller.
+
+## Rocket prerequisites
+
+The standalone goal opts in with a line containing `[rocket-prerequisites]`.
+Custom goals without that line retain model-only skill selection. The planner reads
+the current rocket technology dependencies, recipes and character inventory. It
+offers Qwen a concrete step. Qwen may choose another valid skill. After two idle
+decisions without a submitted skill the controller recalculates the step before
+submitting it through the normal controller, with the same ownership checks,
+action IDs, cancellation and receipt handling. A model transport failure never
+authorizes an action.
+
+The supported tasks include preparing a single craft-item trigger, a first batch
+of science packs, and missing steam components for a known unpowered lab.
+The controller can gather charted solids, use compatible runner furnaces outside
+registered modules, and craft deterministic intermediates. Unsupported machine
+chains, missing resources and layout decisions still need Qwen. There is no
+automatic placement, power certification or research grant in this fallback.
+
+Watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` with measured inventory
+changes. `PREREQUISITE STARTED` identifies a controller fallback after idle decisions.
+The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
+A successful item craft alone does not establish research. When credit is missing,
+the controller records the attempt across restarts and stops selecting that craft.
+It can work on available power prerequisites while the credit issue remains open.
+A later live unlock supersedes the earlier negative check.
 
 ## Executable skills
 

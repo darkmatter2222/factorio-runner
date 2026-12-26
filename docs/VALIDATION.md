@@ -1,3 +1,22 @@
+# Rocket prerequisite execution
+
+206 tests passed. Python compilation and the standalone CLI help also passed.
+The regression drives the real controller loop with an inspection-only model
+double. It checks the two-decision fallback, gathering, smelting, handcrafting,
+credit checks across restart, power preparation, science handoff, module exclusion,
+paused/custom goals, rejection of trigger queueing and Qwen alternative selection.
+
+A separate local replay used a copy of the supplied controller state and the captured
+217 recipes and 196 technology definitions. With representative inventory and
+simulated resource, furnace and character behavior, 15 skills completed through
+one lab craft. The replay deliberately withheld research credit and the controller
+reported the missing unlock. The original log showed a successful five-plate
+extraction followed by 20 inspection decisions without another skill.
+
+Factorio, the Windows viewer, the local Qwen endpoint, actual craft credit and
+rocket completion were not exercised here. The bridge remains revision 8.
+Restart just the standalone player after pulling.
+
 # Completed output and planning recovery
 
 197 Python/Lua/MCP tests passed, including eight new completion/recovery regressions.

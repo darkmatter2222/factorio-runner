@@ -11,6 +11,7 @@ from ..locking import file_lock
 from ..client import Client
 from ..lifecycle import start
 from .controller import Controller
+from .prerequisites import next_step
 from .model import Model,DecisionError
 from .diagnostics import RunLog,safe_endpoint
 
@@ -81,6 +82,10 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
     root=Path(root);worker=PlannerWorker(model);last_query={};reads=0;errors=0;proposal=None;prefetched=None;cycles=0
     model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={};planning_stalls=0
     controller.state['run_id']=run_id or uuid.uuid4().hex;controller.save()
+    assist='[rocket-prerequisites]' in goal.splitlines()
+    task=None
+    idle_decisions=0
+    refresh_at=0
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
@@ -89,7 +94,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
         was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
         active=controller.state['active']
-        if controller.state['paused']:proposal=None
+        if controller.state['paused']:
+            proposal=None;task=None;idle_decisions=0
         ready=worker.poll()
         if ready:
             token,result,error=ready
@@ -103,6 +109,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 if model_errors>=3:controller.pause('Three model failures. Read runtime/player.log and last-model-error.json, correct the reported issue, then run python runner.py control resume')
             else:
                 model_errors=0
+                if not active and not token.get('active'):
+                    idle_decisions+=1
                 decision,usage=result
                 controller.event('model_decision',kind=decision['kind'],name=decision['name'],usage=usage)
                 # A planned successor based on a failed/cancelled skill cannot start.
@@ -140,7 +148,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     except Exception as exc:
                         last_query={'decision_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                         if reads>9 or errors>=3:
-                            planning_stalls+=1;delay=min(60,5*2**min(planning_stalls-1,4))
+                            task=None;planning_stalls+=1;delay=min(60,5*2**min(planning_stalls-1,4))
                             retry_at=time.monotonic()+delay;reads=0;errors=0;prefetched=None
                             controller.event('planning_retry',reason=str(exc),retry_seconds=delay,
                                 next='Use retained query results and live task evidence; game observation continues')
@@ -151,24 +159,62 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if source and (not prior or prior['status']!='completed'):
                 last_query={'replan':'Successor invalidated by failed/cancelled skill'}
             else:
-                try:controller.submit(decision['name'],decision['arguments'],decision['public_status']);last_query={};prefetched=None;errors=0;inspection_counts={};planning_stalls=0
+                try:
+                    same=task and task.get('step')=={'name':decision['name'],'arguments':decision['arguments']}
+                    if task and task.get('mode')=='craft-item' and decision['name']=='craft':
+                        if decision['arguments']['recipe']==task['target'] and not same:
+                            raise ValueError('Finish the verified trigger prerequisites first and craft only the requested count')
+                    controller.submit(decision['name'],decision['arguments'],decision['public_status'],
+                                      prerequisite=task if same else None)
+                    last_query={};prefetched=None;errors=0;inspection_counts={};planning_stalls=0
+                    idle_decisions=0;task=None
                 except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                 if errors>=3:
+                    task=None
                     planning_stalls+=1;delay=min(60,5*2**min(planning_stalls-1,4))
                     retry_at=time.monotonic()+delay;errors=0;reads=0
                     controller.event('planning_retry',reason='Repeated skill submission rejection',retry_seconds=delay,
                         next='Replan from live prerequisites; rejected plans are not executed')
         active=controller.state['active']
         if not controller.state['paused'] and not worker.busy and not proposal and time.monotonic()>=retry_at:
+            if assist and not active and (task is None or time.monotonic()>=refresh_at):
+                refresh_at=time.monotonic()+15
+                try:
+                    task=next_step(controller)
+                    controller.event('prerequisite_plan',**task)
+                except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
+                    task={'reason':str(exc)[:300]}
+                    controller.event('prerequisite_unavailable',**task)
+            if not active and task and task.get('step') and idle_decisions>=2:
+                # A fallback is a new controller proposal, never a replay of a failed action.
+                try:
+                    current=next_step(controller)
+                    step=current.get('step')
+                    if step:
+                        args=step['arguments']
+                        item=next((args[k] for k in ('resource','product','recipe','item') if k in args),current['target'])
+                        objective=f"{step['name'].capitalize()} {args.get('count',1)} {item} for {current['target']}"
+                        controller.submit(step['name'],step['arguments'],objective,prerequisite=current)
+                        controller.event('prerequisite_started',source='controller',**current)
+                        last_query={};reads=0;errors=0;inspection_counts={};planning_stalls=0
+                        active=controller.state['active'];prefetched=None
+                except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
+                    last_query={'prerequisite_rejected':str(exc)[:400]}
+                    controller.event('prerequisite_rejected',error=last_query['prerequisite_rejected'])
+                idle_decisions=0;task=None
             # Preplan one successor while the current skill runs its final nodes.
-            near_end=active and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
+            near_end=active and not active.get('prerequisite') and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
             if not active or near_end:
                 context=bounded(controller.context(),22000);context['last_query']=last_query
                 suggestions=(context.get('blocker') or {}).get('suggested_skills',[])
+                if task and task.get('step'):
+                    suggestions=[task['step'],*suggestions]
                 require_skill=not active and bool(suggestions) and (reads>=4 or bool((context.get('blocker') or {}).get('ready_to_collect')))
-                context['planning']={'reads_since_action':reads,'reads_remaining':max(0,8-reads),
+                if task and task.get('step'):
+                    require_skill=True
+                context['planning']={'prerequisite':task,'reads_since_action':reads,'reads_remaining':max(0,8-reads),
                     'require_skill':require_skill,'suggested_skills':suggestions,
-                    'instruction':'Select a prerequisite recovery skill now' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
+                    'instruction':'Use the supplied executable step now or choose a verified alternative' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
                 worker.request(goal,context,{'active':active['id'] if active else None,'require_skill':require_skill})
                 if active:prefetched=active['id']
         if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:
