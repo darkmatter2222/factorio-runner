@@ -30,6 +30,28 @@ script.on_init(function()
     storage[part.item]=place(part.item,part.position,part.direction)
   end
   -- Add a separate demand so an idle lab cannot mask an empty generator.
+  -- Isolated test equipment. The gear recipe is available without a tech grant.
+  local a=helpers.json_to_table([=[@ASSEMBLER@]=])
+  place(a[1].item,a[1].position,a[1].direction)
+  storage.gears=place(a[2].item,a[2].position,a[2].direction)
+  storage.gears.set_recipe('iron-gear-wheel')
+  assert(storage.gears.get_inventory(defines.inventory.crafter_input).insert{name='iron-plate',count=8}==8)
+  storage.lines={}
+  for i,parts in ipairs(helpers.json_to_table([=[@OUTLETS@]=])) do
+    local offset=s.find_non_colliding_position('rocket-silo',{18,12*i-52},40,1)
+    local x,y=math.floor(offset.x),math.floor(offset.y)
+    local coal=parts[1].item=='iron-chest'
+    local ore=coal and 'coal' or 'iron-ore'
+    assert(s.create_entity{name=ore,position={x-.5,y-.5},amount=500})
+    local function install(part)
+      local e=place(part.item,{x+part.position.x,y+part.position.y},part.direction)
+      if e.get_fuel_inventory() then e.get_fuel_inventory().insert{name='coal',count=4} end
+      return e
+    end
+    local receiver=install(parts[1])
+    local drill=install(parts[2])
+    storage.lines[i]={receiver,drill,coal and 'coal' or 'iron-plate'}
+  end
   storage.load=place('radar',{x=51.5,y=-21.5})
   local group=assert(game.permissions.create_group())
   for _,action in pairs(defines.input_action) do
@@ -69,6 +91,15 @@ script.on_event(defines.events.on_tick,function()
   elseif t==700 then
     request('mine',{name='coal',position=storage.coal.position,item='coal',count=3,ticks=650},'coal')
   elseif t==1400 then
+    assert(storage.gears.get_output_inventory().get_item_count('iron-gear-wheel')==4)
+    assert(storage.gears.electric_network_id==storage.lab.electric_network_id)
+    for i,line in ipairs(storage.lines) do
+      local receiver,drill,item=table.unpack(line)
+      assert(receiver.get_output_inventory().get_item_count(item)>0,
+        'No production on line '..i..' '..helpers.table_to_json(drill.drop_position))
+      assert(drill.drop_target==receiver,'Wrong receiver '..i)
+    end
+    log('RUNNER_TEST Dedicated gear assembler and eight cardinal drill outlets passed')
     assert(c.get_item_count('coal')==3)
     request('walk',{position={x=57.5,y=-22.5}},'walk-to-boiler')
   elseif t==8700 then
@@ -87,6 +118,18 @@ script.on_event(defines.events.on_tick,function()
     assert(storage.load.energy>0 and storage.lab.energy>0 and storage['steam-engine'].status==defines.entity_status.working)
     assert(c.get_item_count('coal')==0)
     log('RUNNER_TEST Grid outage, character refuel and power recovery passed')
+    request('approach',{name=storage.gears.name,position=storage.gears.position},'visit-gears')
+  elseif t==9550 then
+    assert(request('job').status=='done')
+    local gear=request('entity',{unit_number=storage.gears.unit_number})
+    assert(gear.recipe=='iron-gear-wheel' and gear.energy>0 and gear.reachable)
+    local batch={unit_number=gear.unit_number,inventory='crafter_input',item='iron-plate',count=2,direction='insert'}
+    assert(request('transfer',batch,'feed-gears').moved==2)
+  elseif t==9800 then
+    local batch={unit_number=storage.gears.unit_number,inventory='crafter_output',item='iron-gear-wheel',count=5,direction='extract'}
+    assert(request('transfer',batch,'take-gears').moved==5)
+    assert(c.get_item_count('iron-gear-wheel')==5)
+    log('RUNNER_TEST Character loaded and collected from a live powered assembler')
   elseif t==11500 then
     assert(f.technologies['steam-power'].researched and f.technologies.electronics.researched)
     for _,ore in ipairs({'iron-ore','copper-ore'}) do

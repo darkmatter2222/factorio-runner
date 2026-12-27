@@ -12,7 +12,7 @@ from ..client import Client
 from ..lifecycle import start
 from .controller import Controller
 from .preflight import inspection_args
-from .prerequisites import next_step
+from .prerequisites import failed, next_step
 from .model import Model,DecisionError
 from .diagnostics import RunLog,safe_endpoint
 
@@ -211,6 +211,9 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 refresh_at=time.monotonic()+15
                 try:
                     task=next_step(controller)
+                    if task.get('mode')=='factory' and task.get('step') and failed(controller,task['step']):
+                        task={'mode':'factory diagnosis','reason':'Factory step failed twice. Check access or repair the affected machine.',
+                              'blocked_step':task['step']}
                     controller.event('prerequisite_plan',**task)
                     reason=task.get('reason')
                     if reason and reason!=reported_blocker and reason!='Character is busy':
@@ -226,12 +229,17 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if not active and task and task.get('step') and (task.get('automatic') or idle_decisions>=2):
                 # A fallback is a new controller proposal, never a replay of a failed action.
                 try:
-                    current=next_step(controller)
+                    current=task if task.get('mode')=='factory' else next_step(controller)
                     step=current.get('step')
                     if step:
                         args=step['arguments']
                         item=next((args[k] for k in ('resource','product','recipe','item') if k in args),current['target'])
                         objective=f"{step['name'].capitalize()} {args.get('count',1)} {item} for {current['target']}"
+                        if step['name']=='run_batch':objective=f"Load {item} assembler for {args['count']} cycles"
+                        if current.get('cell'):objective='Build production for '+current['cell']
+                        if current.get('survey'):objective='Exploring to '+current['target']
+                        if current.get('bootstrap') and step['name']=='craft':
+                            objective=f"Handcraft {args['count']} {item} to build {current['bootstrap']}"
                         if current['mode']=='shore survey':objective='Survey a charted pump site for steam power'
                         if current['mode']=='steam installation':objective='Build and fuel a verified shoreline steam layout'
                         if current['mode']=='lab science':
@@ -249,7 +257,9 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 idle_decisions=0;task=None
             # Preplan one successor while the current skill runs its final nodes.
             near_end=active and active['name']!='research' and not active.get('prerequisite') and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
-            if not active and task and task.get('waiting_for_credit'):
+            if not active and task and task.get('machine_wait'):
+                retry_at=refresh_at=time.monotonic()+2
+            elif not active and task and task.get('waiting_for_credit'):
                 retry_at=refresh_at
             elif not active or near_end:
                 context=bounded(controller.context(),22000);context['last_query']=last_query

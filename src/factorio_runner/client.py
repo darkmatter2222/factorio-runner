@@ -50,6 +50,13 @@ class Client:
             except (OSError, ValueError, RuntimeError) as exc:
                 result['harness']={'warning':'Progress monitor unavailable: '+str(exc)}
         if operation=='observe' and self.controller:return result
+        # Keep the first full catalog and changes. Every request still reaches
+        # Factorio. Never deduplicate a mutation, receipt or targeted lookup.
+        if self.controller and operation in ('technology','recipes') and not args:
+            catalogs=self.__dict__.setdefault('_logged_catalogs',{})
+            if catalogs.get(operation)==result:
+                return result
+            catalogs[operation]=result
         log = self.root / 'runtime/events.jsonl'
         log.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.root/'runtime/events.guard',timeout=10):

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from factorio_runner.autonomy.steam import template
+from factorio_runner.autonomy.factory import mine_layouts, assembly_layouts
 from factorio_runner.autonomy.prerequisites import next_step
 from factorio_runner.lifecycle import prepare, base_command
 
@@ -57,6 +58,14 @@ def run(binary):
         # This site was projected by the live bridge on the default seed.
         parts = template(dict(position=dict(x=58.5, y=-27.5), direction=0), -1, 0)
         source = Path(__file__).with_name("headless_fixture.lua").read_text(encoding="utf8")
+        # Select a layout beside the powered lab without colliding with the radar.
+        site = next(group for group in assembly_layouts([parts[-2]])
+                    if group[-1]["position"]==dict(x=45.5,y=-23.5))
+        tile = dict(position=dict(x=-.5,y=-.5),amount=100)
+        outlets = [next(layout for layout in mine_layouts([tile],coal)
+                        if layout[-1]["direction"]==direction)
+                   for coal in (True,False) for direction in (0,4,8,12)]
+        source = source.replace("@ASSEMBLER@", json.dumps(site)).replace("@OUTLETS@",json.dumps(outlets))
         (probe / "control.lua").write_text(source.replace("@LAYOUT@", json.dumps(parts)), encoding="utf8")
         manifest = mods / "mod-list.json"
         data = json.loads(manifest.read_text())
@@ -80,7 +89,7 @@ def run(binary):
                 raise SystemExit("\n".join(lines[-28:]) or "Engine failed without a result")
 
 
-def server_run(binary):
+def server_run(binary, factory=False):
     """Use normal controller actions and the starter kit in a second world."""
     import socket
     import time
@@ -96,8 +105,8 @@ def server_run(binary):
             sock.bind(("127.0.0.1", 0))
             return sock.getsockname()[1]
 
-    def drive(name, **args):
-        controller.submit(name, args, "Headless regression " + name)
+    def drive(name, task=None, **args):
+        controller.submit(name, args, "Headless regression " + name, prerequisite=task)
         deadline = time.monotonic() + 120
         while controller.state["active"]:
             controller.tick()
@@ -125,6 +134,35 @@ def server_run(binary):
             first = start(root, controller=True)["hello"]
             client = Client(root, controller=True)
             controller = Controller(client, root)
+            if factory:
+                drive("navigate", position=dict(x=-20,y=25))
+                time.sleep(2.2)
+                gather("coal",9)
+                drive("navigate", position=dict(x=-46,y=-23))
+                time.sleep(2.2)
+                controller.tick()
+                plan=next_step(controller)
+                if plan.get("cell")!="iron":
+                    raise RuntimeError(f"Expected a starter iron line, got {plan}")
+                drive("build_cell",task=plan,**plan["step"]["arguments"])
+                furnace,drill=controller.state["factory_cells"]["iron"]
+                deadline=time.monotonic()+25
+                while time.monotonic()<deadline:
+                    machine=client.request("entity",dict(unit_number=furnace))
+                    output=next(i for i in machine["inventories"] if i["name"]=="crafter_output")
+                    if inventory_counts(output["items"])["iron-plate"]:
+                        break
+                    time.sleep(.5)
+                take=dict(mode="factory",target="iron-plate")
+                drive("collect",task=take,unit_number=furnace,inventory="crafter_output",item="iron-plate",count=1)
+                restart(root)
+                other=Controller(Client(root,controller=True),root)
+                module=other.observation["modules"]["factory-iron-"+str(furnace)]
+                if (other.state["factory_cells"]["iron"]!=[furnace,drill] or module["entities"]!=[furnace,drill]
+                        or inventory_counts(other.observation["character"]["inventory"])["iron-plate"]!=9):
+                    raise RuntimeError("Factory output or module identity did not survive restart")
+                print("PASS autonomous drill placement, direct furnace feed, machine output, protection and restart")
+                return
             drive("craft", recipe="iron-gear-wheel", count=2)
             drive("navigate", position=dict(x=-20, y=25))
             time.sleep(2.2)  # complete the 120-tick survey interval
@@ -154,8 +192,10 @@ def server_run(binary):
                 raise RuntimeError("World, character, inventory or furnace changed across restart")
             plan = next_step(restored)
             step = plan.get("step", {})
-            if (plan.get("mode") != "smelting trigger" or step.get("name") != "gather"
-                    or step["arguments"]["resource"] != "iron-ore" or plan["remaining"] != 46):
+            # This seed has no charted stone yet. The first furnace is
+            # standing alone, so the next iron line needs another one.
+            if (plan.get("target") != "survey for stone" or step.get("name") != "explore"
+                    or after["production"].get("iron-plate") != 4):
                 raise RuntimeError(f"Unexpected prerequisite after restart {plan}")
             print("PASS live RCON, 8 skills, item balance, checkpoint restart and replanning")
         finally:
@@ -170,7 +210,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--server", action="store_true", help="Also test RCON gameplay and restart")
+    parser.add_argument("--factory", action="store_true", help="Check autonomous installation and production on a fresh server")
     args = parser.parse_args()
     run(args.binary)
     if args.server:
         server_run(args.binary)
+
+    if args.factory:
+        server_run(args.binary, factory=True)

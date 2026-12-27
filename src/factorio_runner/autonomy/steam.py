@@ -134,7 +134,7 @@ def research_ready(c, tech):
         raise ValueError('Supply the required science packs to the powered lab first.')
 
 
-def science_handoff(c, science, stock, failed, material_step, recipes):
+def science_handoff(c, science, stock, failed, material_step, recipes, factory=None):
     """Service the active research first. Bound each delivery to one small batch."""
     if not science or not (c.state.get('steam_plant') or {}).get('lab'):
         return None
@@ -158,17 +158,35 @@ def science_handoff(c, science, stock, failed, material_step, recipes):
                                                    'item':name,'count':min(stock[name],deficit,10)}}
                 if not failed(c,step):
                     return {'mode':'lab science','target':tech['name'],'step':step,'reserve_inputs':True}
-        if all(n<=0 for n in needed.values()):
+        if current and factory and factory.machines and all(n<=0 for n in needed.values()):
+            for p in packs:
+                name=p['name']
+                target=min(10,remaining*p['amount']-buffer[name])
+                if target>stock[name] and name in factory.machines:
+                    extra=factory.make(name,target)
+                    if extra and extra.get('step'):return extra
+        if all(n<=0 for n in needed.values()) or (factory and not current and
+                all(buffer[p['name']]>=p['amount'] for p in packs)):
             step={'name':'research','arguments':{'technology':tech['name']}}
             if current or not failed(c,step):
                 return {'mode':'lab science','target':tech['name'],'step':step,
                         'automatic':bool(current),'reserve_inputs':True}
+        waiting=None
         for name, deficit in needed.items():
             if deficit <= 0:
                 continue
+            if factory and (factory.lines or factory.poles):
+                proposal=factory.make(name,min(10,deficit))
+                if proposal and proposal.get('machine_wait'):
+                    waiting=proposal
+                    continue
+                if proposal:
+                    return dict(proposal,technology=tech['name'])
             step = material_step(c, recipes, stock, name, min(10, deficit))
             if step and not failed(c,step):
                 return {'mode':'science','target':name,'technology':tech['name'],'step':step}
+        if waiting:
+            return waiting
         if current:
             return {'mode':'lab diagnosis','reason':'Inspect missing inputs for active research '+current}
     return None

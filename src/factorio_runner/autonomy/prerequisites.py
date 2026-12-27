@@ -5,6 +5,7 @@ import json
 
 from ..factory_plan import inventory_counts, material_plan
 from ..rcon import BridgeRejected
+from .factory import ASSEMBLER, DRILL, PRODUCTS, Factory
 from .knowledge import technology_frontier
 from .preflight import craft_options
 from .steam import find_installation, science_handoff, service_power
@@ -47,7 +48,7 @@ def furnace_step(c, stock, ore, plate, count):
     protected = {unit for module in modules.values() for unit in module.get('entities', [])}
     for ref in sorted(furnaces, key=lambda e: distance(here, e))[:8]:
         unit = ref['unit_number']
-        if unit in protected:
+        if unit in protected or any(unit in ids for ids in c.state.get('factory_cells',{}).values()):
             continue
         try:
             e = c.client.request('entity', {'unit_number': unit})
@@ -119,12 +120,24 @@ def material_step(c, recipes, stock, item, target):
 def next_step(c):
     """Recompute after every skill. Only the controller can submit a mutation."""
     c.craft_options={}
+    c.assembly_ready=False
     char = c.observation['character']
     if char.get('crafting_queue') or (c.observation.get('job') or {}).get('status') == 'running':
         return {'reason': 'Character is busy'}
     stock = inventory_counts(char['inventory'])
     service = service_power(c, stock, failed, gather)
     if service:
+        # Prefer already-mined fuel over another trip to hand-mine coal.
+        ids=c.state.get('factory_cells',{}).get('fuel')
+        if ids and not stock['coal']:
+            chest=c.client.request('entity',{'unit_number':ids[0]})
+            if chest.get('unit_number')==ids[0] and chest.get('force')=='player' and chest.get('name')=='iron-chest':
+                for inv in chest.get('inventories',[]):
+                    count=inventory_counts(inv['items'])['coal']
+                    if count:
+                        take=candidate('collect',unit_number=ids[0],inventory=inv['name'],item='coal',count=min(count,40))
+                        if not failed(c,take):
+                            return dict(mode='factory',target='boiler fuel',step=take,automatic=True)
         return service
     blocker = c.state.get('blocker') or {}
     if blocker.get('ready_to_collect') and blocker['skill']=='smelt':
@@ -178,6 +191,21 @@ def next_step(c):
                 # A rejected read-only projection should not starve an
                 # independent craft trigger. Transport failures still propagate.
                 c.event('steam_search_blocked',reason=str(exc)[:240])
+    factory = None
+    if c.observation.get('steam_layout') and any(r['name']==DRILL and r.get('enabled') for r in recipes):
+        factory=Factory(c,recipes,stock,failed,gather,material_step)
+        diagnosis=factory.read()
+        c.assembly_ready=bool(factory.poles and ASSEMBLER in factory.enabled)
+        excluded=set(factory.machines)
+        if c.assembly_ready:excluded.update(PRODUCTS)
+        for item in excluded:
+            c.craft_options['direct_crafts'].pop(item,None)
+        c.craft_options['machine_products']=sorted(excluded)
+        if diagnosis:
+            return diagnosis
+        action=factory.service() or factory.expand()
+        if action:
+            return action
     # Stock alone cannot establish that a craft trigger was credited.
     for tech in ready:
         trigger = tech.get('trigger') or {}
@@ -193,6 +221,9 @@ def next_step(c):
             if item in ('iron-plate','copper-plate') and isinstance(c.observation.get('production'),dict):
                 remaining = quantity - c.observation['production'].get(item,0)
                 if remaining > 0:
+                    if factory and factory.lines:
+                        action=factory.make(item,stock[item]+min(10,remaining))
+                        if action:return action
                     step = material_step(c, recipes, stock, item, stock[item] + min(10,remaining))
                     if step and not failed(c, step):
                         return {'technology':tech['name'], 'target':item, 'mode':'smelting trigger',
@@ -208,6 +239,11 @@ def next_step(c):
         methods = ['character', 'associated', 'player', 'locked_player']
         if previous and methods.index(method) <= methods.index(previous.get('method','character')):
             continue
+        if factory and factory.lines:
+            action=factory.make(item,stock[item]+1)
+            if action and (action.get('step',{}).get('name')!='craft' or
+                           action['step']['arguments']['recipe']!=item):
+                return action
         step = material_step(c, recipes, stock, item, stock[item] + 1)
         if step and not failed(c, step):
             return {'technology': tech['name'], 'target': item, 'mode': 'craft-item',
@@ -215,7 +251,7 @@ def next_step(c):
 
     # Supply a bounded first batch for a real science dependency, never queue a trigger.
     science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
-    handoff = science_handoff(c,science,stock,failed,material_step,recipes)
+    handoff = science_handoff(c,science,stock,failed,material_step,recipes,factory)
     if handoff:
         return handoff
     for tech in sorted(science, key=lambda r: r.get('count') or 0):
@@ -224,6 +260,9 @@ def next_step(c):
             target = min(10, tech['count'] * pack['amount'])
             if stock[item] >= target:
                 continue
+            if factory and (factory.lines or factory.poles):
+                action=factory.make(item,target)
+                if action:return action
             step = material_step(c, recipes, stock, item, target)
             if step:
                 return {'technology': tech['name'], 'target': item, 'mode': 'science', 'step': step}
@@ -235,6 +274,9 @@ def next_step(c):
         for item, target in kit.items():
             if stock[item] >= target:
                 continue
+            if factory and factory.lines:
+                action=factory.make(item,target)
+                if action:return action
             step = material_step(c, recipes, stock, item, target)
             if step:
                 return {'target': item, 'mode': 'power preparation', 'step': step}

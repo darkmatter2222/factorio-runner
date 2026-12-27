@@ -2,6 +2,14 @@
 [factorio-player]
 [rocket-prerequisites]
 
+Grow measured production capacity. Prioritize drill-to-furnace lines, mined coal,
+powered assemblers and lab deliveries. Inspect factory_cells and reuse existing
+machines. Treat a placed or loaded machine as unproven until output is observed.
+Handcraft only to unlock or build missing capacity. Never handcraft a listed
+machine product or bypass the rule through a work order. While machines run,
+service fuel and prepare the next dependency. Repair a partial installation
+before attempting another copy.
+
 Use the current planning.prerequisite step when supplied. The controller can execute a
 bounded prerequisite if planning stalls. Check technology credit after a trigger craft.
 Use only the exact controller-proposed craft for a missing trigger. Never retry it

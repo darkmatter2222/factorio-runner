@@ -12,6 +12,7 @@ from ..config import write_json
 from ..rcon import BridgeRejected
 from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
+from .factory import ASSEMBLER, DRILL, POLE, PRODUCTS, RED, GREEN, batch_inputs, registration, verify_cell
 from .skills import compile_skill,position
 from .steam import live_part, powered, research_ready
 from .knowledge import read_playbook,technology_frontier,BOOKS
@@ -114,6 +115,7 @@ class Controller:
             'playbooks':list(BOOKS),'character':c,'research':self.observation.get('research'),'launch_count':self.observation.get('launch_count'),
             'trigger_attempts':self.state.get('trigger_attempts',{}),'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
             'diagnostics':self.observation.get('diagnostics'),'steam_plant':self.state.get('steam_plant'),
+            'factory_cells':self.state.get('factory_cells',{}),
             'active':None if not active else {k:active.get(k) for k in ('id','name','objective','index','status','reason','reserved')},
             'entities':list(self.state['entities'].values())[-32:],'connections':self.state.get('connections',[])[-64:],'modules':self.observation.get('modules',{}),'notes':self.state['notes'],
             'recent_events':self.state['events'][-6:],'recent_tasks':self.state['history'][-5:]}
@@ -127,9 +129,41 @@ class Controller:
         if not watching and self.state.get('failures',{}).get(signature,0)>=2:raise ValueError('This skill already failed twice unchanged; inspect and correct the plan')
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
+        if any(check['kind']=='factory_route' for check in plan['checks']):
+            task=prerequisite or {}
+            if (name!='build_cell' or not task.get('cell') or task.get('step')!={'name':name,'arguments':args}
+                    or plan['checks']!=[{'kind':'factory_route','cell':task['cell']}]):
+                raise ValueError('Factory route checks require a controller-projected cell')
         reserved={}
+        cells=self.state.get('factory_cells',{})
+        crafts=[args] if name=='craft' else [n['arguments'] for n in plan['nodes'] if n.get('operation')=='craft']
+        for craft in crafts:
+            product=craft.get('recipe')
+            kit=(name=='craft' and product not in (RED,GREEN)
+                 and (prerequisite or {}).get('bootstrap') in (ASSEMBLER,DRILL,POLE)
+                 and prerequisite.get('step')=={'name':name,'arguments':args})
+            if product in cells or (product in PRODUCTS and getattr(self,'assembly_ready',False) and not kit):
+                raise ValueError('Use factory production for '+str(product)+' instead of handcrafting')
+        if name=='run_batch':
+            unit=args['unit_number']
+            if not cells.get(args['recipe']) or cells[args['recipe']][-1]!=unit:
+                raise ValueError('Select the recorded production machine for this recipe')
+            machine=self.client.request('entity',{'unit_number':unit})
+            recipes=self.client.request('recipes',{'name':args['recipe']})
+            if machine.get('unit_number')!=unit or len(recipes)!=1 or recipes[0]['name']!=args['recipe']:
+                raise ValueError('Assembler or recipe identity changed')
+            reserved=batch_inputs(recipes[0],args['count'],machine)
+            if not reserved:raise ValueError('Already loaded. Check power and output.')
+            self._require_materials(name,args,reserved)
+            for item,n in reserved.items():
+                plan['nodes'].append(dict(kind='action',operation='transfer',arguments=dict(
+                    unit_number=unit,inventory='crafter_input',item=item,count=n,direction='insert')))
         if name in ('supply','collect'):
             check_transfer(self,name,args)
+            if name=='collect' and cells and prerequisite and prerequisite.get('mode')=='factory':
+                module=registration(self,args)
+                if module:
+                    plan['nodes'].append(dict(kind='action',operation='register_module',arguments=module))
         if name=='gather' and args['resource'] in ORES:
             if args.get('item',args['resource'])!=args['resource']:
                 raise ValueError('Gather item must match the requested ore')
@@ -203,7 +237,7 @@ class Controller:
             if shortages:raise ValueError('Cell material shortages: '+json.dumps(shortages))
         if name in ('build_cell','power_cell','science_cell'):
             power=name=='power_cell' or any(e['item']=='steam-engine' for e in args['entities'])
-            compact=power and self.observation.get('steam_layout')
+            compact=(power or (prerequisite or {}).get('cell')) and self.observation.get('steam_layout')
             query={'entities':[{k:e[k] for k in ('item','position','direction') if k in e} for e in args['entities']]}
             if compact:query['access']=True
             projection=self.client.request('layout',query)
@@ -485,7 +519,17 @@ class Controller:
         a['nodes'][a['index']:a['index']+1]=nodes;return False
     def check(self,c):
         kind=c['kind'];obs=self.observation;baseline=self.state['active']['baseline']
-        if kind=='inventory':actual=inventory_counts(obs['character']['inventory'])[c['item']];passed=actual>=c['minimum']
+        if kind=='factory_route':
+            a=self.state['active']
+            members=[self.client.request('entity',{'unit_number':a['bindings']['cell'+str(i)]['unit_number']})
+                     for i in range(len(a['bindings']))]
+            actual={'units':[e['unit_number'] for e in members],'status':members[-1].get('status_name'),
+                    'network':members[-1].get('electric_network_id'),'recipe':members[-1].get('recipe'),
+                    'receiver':(members[-1].get('drop_target') or {}).get('unit_number')}
+            passed=verify_cell(c['cell'],members,a['prerequisite'].get('network'))
+            if not passed and obs['tick']-a.setdefault('route_started',obs['tick'])>300:
+                raise ValueError('Check machine outlet, power and recipe for '+c['cell'])
+        elif kind=='inventory':actual=inventory_counts(obs['character']['inventory'])[c['item']];passed=actual>=c['minimum']
         elif kind=='production':actual=obs.get('production',{}).get(c['item'],0)-baseline.get('production',{}).get(c['item'],0);passed=actual>=c['delta']
         elif kind=='launches':actual=len(self.client.request('evidence')['launches'])-baseline.get('launch_count',0);passed=actual>=c['delta']
         elif kind=='power_supply':
@@ -532,6 +576,8 @@ class Controller:
         delta=changes(a['baseline'],self.observation).get('inventory_delta',{}) if status=='completed' else {}
         if status=='completed' and task:
             self.event('prerequisite_completed',target=task['target'],skill=a['name'],inventory_delta=delta)
+            if task.get('survey'):
+                self.state.setdefault('factory_survey',[]).append(task['survey'])
             if task['mode']=='shore survey':
                 self.state['shore_survey']={**task['site'],'observed_tick':a['start_tick']}
             if task['mode']=='craft-item' and a['name']=='craft' and delta.get(task['target'],0)>0:
@@ -539,6 +585,14 @@ class Controller:
                 self.state.setdefault('trigger_attempts',{})[tech]={
                     'item':task['target'],'crafted_tick':self.observation['tick'],'skill_id':a['id'],
                     'recipe':a['arguments']['recipe'],'method':task.get('method','character'),'credited':None}
+        if task.get('cell') and a['bindings']:
+            units=[a['bindings']['cell'+str(i)]['unit_number'] for i in range(len(a['bindings']))]
+            self.state.setdefault('factory_cells',{})[task['cell']]=units
+            self.event('factory_installation',product=task['cell'],units=units,status=status)
+        if status=='completed' and a['name']=='collect':
+            args=a['arguments']
+            if any(args['unit_number'] in ids for ids in self.state.get('factory_cells',{}).values()):
+                self.event('factory_output',item=args['item'],count=args['count'],unit=args['unit_number'])
         if a.get('steam_installation') and a['bindings']:
             plant={'skill_id':a['id'],'status':status,'members':{}}
             for ref,entity in a['bindings'].items():
@@ -583,7 +637,8 @@ class Controller:
         a=self.state['active']
         try:
             research = a['name']=='research'
-            if (delta and not research) or old.get('research_progress')!=self.observation.get('research_progress'):
+            if (not research and any(k!='production_delta' for k in delta)) or (
+                    research and old.get('research_progress')!=self.observation.get('research_progress')):
                 a['progress_tick']=self.observation['tick']
             if research and a['index']>=len(a['nodes']) and self.observation.get('research'):
                 target = a['arguments']['technology']
@@ -595,6 +650,11 @@ class Controller:
                         blockers=self.observation.get('diagnostics',{}).get('blockers',[])
                         if boiler and any(e.get('unit_number')==boiler and e.get('status')=='no_fuel' for e in blockers):
                             self.finish('deferred','Boiler out of fuel. Checking the live fuel inventory.')
+                            return
+                        if (self.state.get('factory_cells') and self.state['steam_plant'].get('status')=='verified'
+                                and a['nodes'] and self.observation.get('research_progress',0)>0):
+                            # Let the lab work in parallel. Do not report this technology as unlocked.
+                            self.finish('deferred','Research advancing. Preparing factory inputs in parallel.')
                             return
                         lab=live_part(self,'lab','lab')
                         if not powered(lab):
@@ -629,17 +689,17 @@ class Controller:
                     self.save()
                 return
             node=a['nodes'][a['index']];ns=a['node_state'];kind=node['kind'];done=False
-            if (a.get('steam_installation') and node.get('operation')=='build' and
+            if ((a.get('steam_installation') or a.get('prerequisite',{}).get('cell')) and node.get('operation')=='build' and
                     not a['bindings'] and not a.get('pending')):
                 # A long walk can outlive the original placement snapshot.
                 # Never do this while reconciling an already issued action.
                 entries=[{k:e[k] for k in ('item','position','direction')} for e in a['arguments']['entities']]
                 live=self.client.request('layout',{'entities':entries})
-                validate_layout(live['nodes'],power=True)
+                validate_layout(live['nodes'],power=bool(a.get('steam_installation')))
                 stock=inventory_counts(self.observation['character']['inventory'])
                 if any(stock[item]<count for item,count in a['reserved'].items()):
-                    raise ValueError('Steam kit changed during navigation')
-                self.event('steam_preflight_passed',entities=len(entries),position=self.observation['character']['position'])
+                    raise ValueError('Build kit changed during navigation')
+                self.event('steam_preflight_passed' if a.get('steam_installation') else 'factory_preflight_passed',entities=len(entries),position=self.observation['character']['position'])
             if ns.get('reach_recovery'):
                 recovery=ns['reach_recovery']
                 if self._approach({'entity':recovery['entity']},recovery['state']):ns.pop('reach_recovery')

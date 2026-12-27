@@ -20,6 +20,13 @@ and `--model`, or copy `agent.example.json` to `agent.local.json`. The check ver
 real structured model response without starting the game. The launcher then discovers
 Steam, starts/resumes the isolated world and opens the follower viewer.
 
+## Factory production
+
+The standalone rocket goal builds drill-fed furnaces and powered assemblers.
+Watch for **BUILT** and **PRODUCED**. Run `python tools/run_report.py` to compare
+handcrafting with collected machine output. See [Factory-first production](docs/FACTORY_FIRST.md)
+for the overnight analysis, current scope and headless checks.
+
 ## Livestream view
 
 Run **`play.cmd`** in Windows Terminal for a color-coded play-by-play.

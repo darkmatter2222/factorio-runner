@@ -81,6 +81,10 @@ def describe(e):
         return GOOD, 'CHECKED', words(e['name']).capitalize()
     if kind == 'trigger_probe_recovered':
         return GOOD, 'RECOVERED', 'Follower check working again'
+    if kind == 'factory_installation' and e['status']=='completed':
+        return GOOD, 'BUILT', words(e['product']).capitalize()+' production cell connected'
+    if kind == 'factory_output':
+        return GOOD, 'PRODUCED', f"{e['count']} x {words(e['item'])} collected from machine {e['unit']}"
     if kind == 'skill_started':
         return BUSY, words(e['name']).upper(), e.get('objective') or 'Starting work'
     if kind == 'model_error' and e.get('retry_seconds')==0:

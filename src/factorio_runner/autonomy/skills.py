@@ -8,6 +8,7 @@ CATALOG={
  'explore':'{position:{x,y}}: visibly walk toward a frontier and chart terrain',
  'gather':'{resource,position:{x,y},count,item?}: approach, mine until inventory increases by count; at most 12 batches',
  'craft':'{recipe,count}: execute recipe count times and verify actual products',
+ 'run_batch':'{unit_number,recipe,count}: load a powered dedicated assembler for 1..20 cycles and leave it running',
  'supply':'{unit_number,inventory,item,count}: approach and insert exact quantity',
  'collect':'{unit_number,inventory,item,count}: approach and extract exact quantity',
  'smelt':'{unit_number,ore,product,count,fuel:"coal",fuel_count:5}: supply existing furnace, wait and collect count output',
@@ -33,7 +34,7 @@ def position(p):
 
 
 def check_schema(check):
-    shapes={'inventory':{'kind','item','minimum'},'production':{'kind','item','delta'},'technology':{'kind','name'},
+    shapes={'factory_route':{'kind','cell'},'inventory':{'kind','item','minimum'},'production':{'kind','item','delta'},'technology':{'kind','name'},
             'entity_status':{'kind','entity','status'},'power_supply':{'kind','generator','consumer'},'launches':{'kind','delta'}}
     kind=check.get('kind')
     if kind not in shapes or set(check)!=shapes[kind]:raise ValueError('Invalid check; '+CHECK_HELP)
@@ -47,6 +48,7 @@ def compile_skill(name,args):
         'navigate':({'position'},set()),'explore':({'position'},set()),
         'gather':({'resource','position','count'},{'item'}),'craft':({'recipe','count'},set()),
         'supply':({'unit_number','inventory','item','count'},set()),'collect':({'unit_number','inventory','item','count'},set()),
+        'run_batch':({'unit_number','recipe','count'},set()),
         'smelt':({'unit_number','ore','product','count'},{'fuel','fuel_count'}),
         'launch':({'unit_number'},set()),'research':({'technology'},set()),
         'work_order':({'actions','checks'},set()),'build_cell':({'entities','checks'},set()),
@@ -69,6 +71,10 @@ def compile_skill(name,args):
     elif name=='craft':
         if set(args)!={'recipe','count'}:raise ValueError('Expected recipe and count')
         node('craft',recipe=args['recipe'],count=integer(args['count'],1,1000))
+    elif name=='run_batch':
+        integer(args['count'],1,20)
+        approach({'unit_number':integer(args['unit_number'],1,1000000000)})
+        # Controller.submit adds exactly the missing inputs from live recipe data.
     elif name in ('supply','collect','smelt','launch'):
         ref={'unit_number':integer(args['unit_number'],1,1000000000)};approach(ref)
         if name in ('supply','collect'):
