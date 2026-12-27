@@ -54,6 +54,13 @@ def process_exists(pid):
             code=wintypes.DWORD()
             return not kernel.GetExitCodeProcess(handle,ctypes.byref(code)) or code.value==259
         finally:kernel.CloseHandle(handle)
+    # A terminated Linux child awaiting reaping still answers kill(pid, 0).
+    # It has released its ports and cannot process any more requests.
+    try:
+        stat=(Path('/proc')/str(pid)/'stat').read_bytes()
+        if stat.rsplit(b') ',1)[-1].startswith(b'Z '):return False
+    except OSError:
+        pass
     try:os.kill(pid,0);return True
     except ProcessLookupError:return False
     except PermissionError:return True

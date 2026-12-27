@@ -88,6 +88,14 @@ class ModelTests(unittest.TestCase):
         self.model.decide('Play',{})
         self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill','inspect','note'])
 
+    def test_reserved_science_step_limits_skill_schema(self):
+        step={'name':'craft','arguments':{'recipe':'iron-gear-wheel','count':10}}
+        self.decisions=[dict(step,kind='skill',public_status='Crafting gears')]
+        self.model.decide('Play',{'planning':{'require_skill':True,'prerequisite':{'reserve_inputs':True,'step':step}}})
+        params=self.payloads[-1]['tools'][0]['function']['parameters']
+        self.assertEqual(params['properties']['name']['enum'],['craft'])
+        self.assertIn('iron-gear-wheel',self.payloads[-1]['messages'][0]['content'])
+
     def test_execution_prompt_without_a_candidate_does_not_invent_a_skill(self):
         self.mode='bad_shape'
         from factorio_runner.autonomy.model import DecisionError

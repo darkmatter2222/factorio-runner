@@ -144,6 +144,12 @@ class Model:
             fields['name']['enum']=sorted(CATALOG)
         instruction='\nExecution recovery mode: kind MUST be skill. Choose a grounded suggested skill or another verified executable skill, not inspect/note.' if require_skill else ''
         suggestions=context.get('planning',{}).get('suggested_skills',[])
+        task=context.get('planning',{}).get('prerequisite') or {}
+        if require_skill and task.get('reserve_inputs') and task.get('step'):
+            step=task['step']
+            fields['name']['enum']=[step['name']]
+            suggestions=[step]
+            instruction='\nScience inputs reserved. Copy the required skill name and arguments exactly. Write only the public status yourself.'
         example=EXAMPLE if not require_skill else None
         if require_skill and suggestions:
             example={'kind':'skill','name':suggestions[0]['name'],'arguments':suggestions[0]['arguments'],

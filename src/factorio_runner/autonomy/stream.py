@@ -102,6 +102,8 @@ def describe(e):
         return GOOD, 'READY', f"{e['count']} x {words(e['item'])} ready to collect"
     if kind == 'trigger_verified':
         return GOOD, 'UNLOCKED', words(e['technology'])
+    if kind == 'research_held':
+        return BAD, 'SCIENCE HELD', e['reason']+' / Rechecking every 15s'
     if kind == 'trigger_uncredited':
         return BAD, 'LOCKED', f"Craft finished but {words(e['technology'])} is still locked"
     if kind == 'steam_load_verified':
@@ -193,7 +195,9 @@ class Console:
             columns = max(1, shutil.get_terminal_size((100, 24)).columns - 1)
             badge = clip(clean(label), 13)
             prefix = f'{line[1:9]}  {badge:<13} | ' if columns >= 60 else f'{badge} | '
-            text = clip(prefix + clean(body), columns)
+            text = prefix + clean(body)
+            if len(text) > 500:
+                text = clip(text, columns)
             if self.color and text.startswith(prefix):
                 # Reverse video highlights the badge, keeping the message in its full tone.
                 text = text.replace(badge, f'\033[7m{badge}\033[27m', 1)

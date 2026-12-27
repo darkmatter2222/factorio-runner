@@ -34,13 +34,13 @@ class Client:
             result = self.rcon.call(request)
         except BridgeRejected as exc:
             if operation == 'observe' and str(exc).strip() == 'Not a player.':
-                raise BridgeRejected('Follower observation failed (Not a player.). Close the Factorio viewer, run python runner.py restart to load bridge 15, then play.cmd. Keep the existing save.') from exc
+                raise BridgeRejected('Follower observation failed (Not a player.). Close the Factorio viewer, run python runner.py restart to load bridge 16, then play.cmd. Keep the existing save.') from exc
             raise
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') not in (8, 9, 10, 11, 12, 13, 14, 15):
-                raise RuntimeError('Running bridge is outdated. Close the old Factorio viewer, run python runner.py restart, then play.cmd to load revision 15. Restart verifies ownership and checkpoints first; do not reset the world.')
+            if result.get('bridge_revision') not in (8, 9, 10, 11, 12, 13, 14, 15, 16):
+                raise RuntimeError('Running bridge is outdated. Close the old Factorio viewer, run python runner.py restart, then play.cmd to load revision 16. Restart verifies ownership and checkpoints first; do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         if operation == 'observe' and not self.controller:

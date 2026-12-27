@@ -20,6 +20,10 @@ def material_plan(item, count, recipes, inventory, technologies=(), reservations
         stock[name]=max(0,stock[name]-n)
     by_product=defaultdict(list)
     for recipe in recipes:
+        # 2.1 exposes reverse recycling recipes even with space-age disabled.
+        # They are not forward supply routes. Counting them makes mineable ore
+        # look tech-locked and can recurse from an item back to itself.
+        if 'recycling' in recipe.get('categories',[]):continue
         for product in recipe['products']:
             if product.get('type','item')=='item':by_product[product['name']].append((recipe,product))
     steps=[];shortages=Counter();blocked=[]

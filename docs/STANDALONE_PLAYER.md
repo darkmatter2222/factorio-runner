@@ -8,7 +8,7 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 15 anchors Factorio AI across the bottom
+runner.local.json and runtime directory. Bridge 16 anchors Factorio AI across the bottom
 of the follower window. The bar shows the current objective and activity,
 plus the last result or a blocker. Wide windows also show coordinates and research.
 Long captions wrap at the current font size. The bar grows upward and shrinks
@@ -17,11 +17,11 @@ again for shorter text. Exceptionally long messages scroll within the bottom
 Resizing the window or changing UI scale repositions the bar automatically.
 Camera zoom stays independent. New viewers launch windowed with audio disabled.
 
-To upgrade an existing world from bridge 14 or earlier,
+To upgrade an existing world from bridge 15 or earlier,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
-Confirm `RESTART READY` shows `bridge_revision=15`. Keep the existing world.
+Confirm `RESTART READY` shows `bridge_revision=16`. Keep the existing world.
 
 The bridge now checks the player setting on the follower only. Startup reads the
 world again after the follower joins, before announcing `GAME READY`. If an optional
@@ -140,15 +140,30 @@ In the detailed log, watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` 
 changes. `PREREQUISITE STARTED` identifies a controller fallback after idle decisions.
 The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
 A successful item craft alone does not establish research. When credit is missing,
-the controller remembers the method across restarts. With one following viewer on
-the same force, bridge 14 allows one native player craft after an uncredited
-character or associated craft. It binds only the runner character, checks its
-identity and queues the recipe on the character controller. It returns to the
-follower camera in the same request, before the next tick. This avoids the
-`No manual crafter.` error seen when starting a craft in cutscene mode.
-It releases the binding on completion, failed start, camera cancellation, unfollow or disconnect.
-The normal spectator camera resumes on completion. Live research remains the
-only authority for credit. An uncredited player craft cannot be retried by this fallback.
+the controller remembers the method across restarts. Revision 16 supports a single additional lab attempt when one
+non-admin Steam follower is available. The bridge verifies the live trigger,
+materials, force, camera and idle character before starting. It creates a
+temporary group with every input action denied, verifies membership, then
+links the follower to the runner through the native craft. The viewer stays
+on the AI. The character HUD can appear briefly. The bridge detaches the
+character, restores the prior group and removes the empty temporary group
+on completion, queue failure, unfollow, disconnect, death or a 1,800-tick
+deadline. Existing groups keep their original rules. Admin viewers are
+ineligible for this method.
+
+Look for `method=locked_player` in the detailed log. This path still needs
+a real connected Steam test. Only a positive technology read counts.
+If the plant is awaiting load and missing credit is the only remaining gate,
+the controller reserves the first science batch and reports `SCIENCE HELD`
+once it has no supported next step. It checks the live frontier every 15
+seconds without more model calls or repeated labs. The game continues.
+Check the viewer and technology state if this message persists.
+
+The planner uses measured smelting totals for steam power and electronics.
+It excludes reverse recycling recipes when resolving forward inputs.
+Mining selects the actual entity and stops if the target changes.
+In worlds with no player records the runner remembers generated chunks
+whose centers fall within its regular local survey, scoped to the surface.
 
 ### Starter power
 
@@ -420,4 +435,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 15 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 16 restart above.

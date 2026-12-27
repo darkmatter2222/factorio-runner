@@ -162,7 +162,9 @@ class Controller:
                 task=prerequisite or {}
                 prior=record.get('method','character')
                 upgrade=(prior=='character' and task.get('method')=='associated' or
-                         prior in ('character','associated') and task.get('method')=='player' and self.observation.get('player_trigger'))
+                         prior in ('character','associated') and task.get('method')=='player' and self.observation.get('player_trigger') or
+                         prior in ('character','associated','player') and task.get('method')=='locked_player'
+                         and tech=='automation-science-pack' and self.observation.get('locked_player_trigger'))
                 if (upgrade and
                     task.get('mode')=='craft-item' and task.get('technology')==tech and
                     task.get('target')==record['item'] and args['count']==1 and
@@ -368,9 +370,10 @@ class Controller:
             ns['expected']=expected
         args={'recipe':node['recipe'],'count':node['count']}
         task=self.state['active'].get('prerequisite',{})
-        if task.get('mode')=='craft-item' and task.get('method') in ('associated','player') and task['target'] in ns['expected']:
+        if task.get('mode')=='craft-item' and task.get('method') in ('associated','player','locked_player') and task['target'] in ns['expected']:
             args['trigger_technology']=task['technology']
-            if task['method']=='player':args['player_craft']=True
+            if task['method'] in ('player','locked_player'):args['player_craft']=True
+            if task['method']=='locked_player':args['locked_player']=True
         result=self._perform('craft',args)
         if result is None:return False
         # Refresh once after queue completion; an idle queue alone is not evidence.

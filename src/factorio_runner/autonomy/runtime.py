@@ -182,6 +182,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             else:
                 try:
                     same=task and task.get('step')=={'name':decision['name'],'arguments':decision['arguments']}
+                    if task and task.get('reserve_inputs') and not same:
+                        raise ValueError('Reserve science materials. Use the verified prerequisite step.')
                     if task and task.get('mode')=='steam installation' and decision['name'] in ('power_cell','build_cell','science_cell') and not same:
                         raise ValueError('Use the exact surveyed steam step. A modified layout has no reserved work position.')
                     if task and task.get('mode')=='craft-item' and decision['name']=='craft':
@@ -208,7 +210,11 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     controller.event('prerequisite_plan',**task)
                     reason=task.get('reason')
                     if reason and reason!=reported_blocker and reason!='Character is busy':
-                        controller.public('Planning next step',blocker=reason)
+                        if task.get('waiting_for_credit'):
+                            controller.event('research_held',reason=reason)
+                            controller.public('Waiting for native research credit',blocker=reason)
+                        else:
+                            controller.public('Planning next step',blocker=reason)
                         reported_blocker=reason
                 except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
                     task={'reason':str(exc)[:300]}
@@ -236,7 +242,9 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 idle_decisions=0;task=None
             # Preplan one successor while the current skill runs its final nodes.
             near_end=active and not active.get('prerequisite') and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
-            if not active or near_end:
+            if not active and task and task.get('waiting_for_credit'):
+                retry_at=refresh_at
+            elif not active or near_end:
                 context=bounded(controller.context(),22000);context['last_query']=last_query
                 suggestions=(context.get('blocker') or {}).get('suggested_skills',[])
                 if task and task.get('step'):
@@ -263,7 +271,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if not active and not assist:controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
         if time.monotonic()-last_status>=10:
             active=controller.state['active'];char=controller.observation['character']
-            controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'retry_wait' if time.monotonic()<retry_at else 'idle',
+            controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'waiting_for_credit' if task and task.get('waiting_for_credit') else 'retry_wait' if time.monotonic()<retry_at else 'idle',
                 skill=active['name'] if active else None,node=active['index'] if active else None,
                 total_nodes=len(active['nodes']) if active else None,position=char.get('position'),
                 model_wait_seconds=round(time.monotonic()-worker.started,1) if worker.busy else None,pause_reason=controller.state.get('pause_reason'))

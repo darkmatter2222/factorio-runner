@@ -104,6 +104,34 @@ class LiveChecks(unittest.TestCase):
 
 
 class PlanningTests(unittest.TestCase):
+    def test_recycling_products_do_not_lock_ore_or_create_supply_cycles(self):
+        from factorio_runner.factory_plan import material_plan
+        game=Factory()
+        reverse=recipe('copper-ore',{'copper-ore':1},category='recycling')
+        reverse['name']='copper-ore-recycling'
+        for enabled in (False,True):
+            reverse['enabled']=enabled
+            plan=material_plan('copper-plate',5,game.recipes+[reverse],{})
+            self.assertEqual(plan['shortages'],{'copper-ore':5})
+            self.assertEqual(plan['blocked'],[])
+        locked=recipe('part',{'copper-plate':1})
+        locked['enabled']=False
+        self.assertEqual(material_plan('part',1,[locked],{})['blocked'][0]['reason'],'recipe_locked')
+
+    def test_plate_trigger_uses_measured_production_not_inventory(self):
+        game=Factory()
+        game.tech[1]['trigger']=dict(type='craft-item',item='iron-plate',count=50)
+        game.inventory.update({'iron-ore':3,'iron-plate':100})
+        with tempfile.TemporaryDirectory() as root:
+            c=Controller(game,root)
+            c.observation['production']={'iron-plate':47}
+            task=next_step(c)
+            self.assertEqual(task['remaining'],3)
+            self.assertEqual(task['step']['name'],'smelt')
+            self.assertEqual(task['step']['arguments']['count'],3)
+            c.observation['production']['iron-plate']=50
+            self.assertNotIn('step',next_step(c))
+
     def test_actual_model_request_includes_lock_cost_and_bounded_preparation(self):
         game=Factory()
         game.inventory['iron-plate']=20
@@ -133,3 +161,13 @@ class PlanningTests(unittest.TestCase):
             c.tick()
             self.assertNotIn('step',next_step(c))
             self.assertFalse(game.tech[1]['researched'])
+            # Full batch, sole gate uncredited. No fresh Qwen request can
+            # repurpose the reserved plates for another cable batch.
+            requests.clear()
+            runtime.loop(c,None,'[rocket-prerequisites]',{**runtime.DEFAULTS,'tick_seconds':0},root,max_cycles=20)
+            self.assertEqual(requests,[])
+            self.assertEqual(game.inventory['copper-plate'],10)
+            self.assertFalse(c.state['paused'])
+            game.tech[1]['researched']=True
+            runtime.loop(c,None,'[rocket-prerequisites]',{**runtime.DEFAULTS,'tick_seconds':0},root,max_cycles=2)
+            self.assertTrue(requests)

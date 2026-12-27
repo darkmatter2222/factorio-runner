@@ -1,0 +1,149 @@
+"""Exercise the shipped Lua bridge in a disposable Factorio 2.1.28 benchmark."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from factorio_runner.autonomy.steam import template
+from factorio_runner.lifecycle import prepare, base_command
+
+
+def run(binary):
+    binary = str(Path(binary).resolve(strict=True))
+    version = subprocess.check_output([binary, "--version"], text=True).splitlines()[0]
+    if "2.1.28 " not in version or "headless" not in version:
+        raise SystemExit(f"Expected the 2.1.28 headless executable, got {version}")
+    print(version)
+    with tempfile.TemporaryDirectory(prefix="runner-test-") as tmp:
+        root = Path(tmp)
+        shutil.copytree(ROOT / "bridge/factorio-runner", root / "bridge/factorio-runner")
+        cfg = dict(binary=binary, game_version="2.1.28", seed=222222)
+        prepare(root, cfg)
+        mods = root / "runtime/mods"
+        probe = mods / "runner-test_0.1.0"
+        probe.mkdir()
+        (probe / "info.json").write_text(json.dumps(dict(
+            name="runner-test", title="Disposable runner regression", author="Runner",
+            version="0.1.0", factorio_version="2.1", dependencies=["base", "factorio-runner"])))
+        # This site was projected by the live bridge on the default seed.
+        parts = template(dict(position=dict(x=58.5, y=-27.5), direction=0), -1, 0)
+        source = Path(__file__).with_name("headless_fixture.lua").read_text(encoding="utf8")
+        (probe / "control.lua").write_text(source.replace("@LAYOUT@", json.dumps(parts)), encoding="utf8")
+        manifest = mods / "mod-list.json"
+        data = json.loads(manifest.read_text())
+        data["mods"].append(dict(name="runner-test", enabled=True))
+        manifest.write_text(json.dumps(data))
+        save = str(root / "exercise.zip")
+        for args in (["--create", save, "--map-gen-settings", str(root / "runtime/map-gen.json")],
+                     ["--benchmark", save, "--benchmark-ticks", "14500", "--benchmark-runs", "1"]):
+            result = subprocess.run(base_command(root, cfg) + args, cwd=root, timeout=180,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", stdin=subprocess.DEVNULL)
+            lines = result.stdout.splitlines()
+            for line in lines:
+                if "RUNNER_TEST " in line:
+                    print(line.split("RUNNER_TEST ", 1)[1])
+            if result.returncode or (args[0] == "--benchmark" and "RUNNER_TEST PASS" not in result.stdout):
+                raise SystemExit("\n".join(lines[-28:]) or "Engine failed without a result")
+
+
+def server_run(binary):
+    """Use normal controller actions and the starter kit in a second world."""
+    import socket
+    import time
+    from factorio_runner.config import initialize, write_json
+    from factorio_runner.client import Client
+    from factorio_runner.autonomy.controller import Controller
+    from factorio_runner.autonomy.prerequisites import next_step
+    from factorio_runner.factory_plan import inventory_counts
+    from factorio_runner.lifecycle import start
+    from factorio_runner.restart import restart, owned_process, terminate_owned
+
+    def port(kind):
+        with socket.socket(socket.AF_INET, kind) as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def drive(name, **args):
+        controller.submit(name, args, "Headless regression " + name)
+        deadline = time.monotonic() + 120
+        while controller.state["active"]:
+            controller.tick()
+            if controller.state["paused"] or time.monotonic() >= deadline:
+                raise RuntimeError(f"{name} paused or timed out")
+            time.sleep(.15)
+        row = controller.state["history"][-1]
+        if row["status"] != "completed":
+            raise RuntimeError(str(row))
+        print("Completed", name, flush=True)
+
+    def gather(name, amount):
+        options = client.request("resources", {"name": name})["resources"][name]["nearest"]
+        target = max(options, key=lambda tile: tile["amount"])
+        drive("gather", resource=name, position=target["position"], count=amount)
+
+    with tempfile.TemporaryDirectory(prefix="runner-server-") as tmp:
+        root = Path(tmp)
+        shutil.copytree(ROOT / "bridge/factorio-runner", root / "bridge/factorio-runner")
+        cfg = initialize(root, binary=binary)
+        cfg.update(game_port=port(socket.SOCK_DGRAM), rcon_port=port(socket.SOCK_STREAM))
+        write_json(root / "runner.local.json", cfg)
+        metadata = root / "runtime/server-process.json"
+        try:
+            first = start(root, controller=True)["hello"]
+            client = Client(root, controller=True)
+            controller = Controller(client, root)
+            drive("craft", recipe="iron-gear-wheel", count=2)
+            drive("navigate", position=dict(x=-20, y=25))
+            time.sleep(2.2)  # complete the 120-tick survey interval
+            gather("coal", 3)
+            drive("navigate", position=dict(x=-46, y=-23))
+            time.sleep(2.2)
+            gather("iron-ore", 4)
+            position = client.request("build_sites", {"item":"stone-furnace"})["sites"][0]["position"]
+            inputs = [dict(inventory="fuel", item="coal", count=1),
+                      dict(inventory="crafter_input", item="iron-ore", count=2)]
+            drive("build_cell", entities=[dict(item="stone-furnace", position=position, inputs=inputs)],
+                  checks=[dict(kind="production", item="iron-plate", delta=2)])
+            ref = dict(name="stone-furnace", position=position)
+            unit = client.request("entity", ref)["unit_number"]
+            drive("collect", unit_number=unit, inventory="crafter_output", item="iron-plate", count=2)
+            drive("smelt", product="iron-plate", ore="iron-ore", count=2, unit_number=unit, fuel_count=1)
+            before = client.request("observe")
+            stock = inventory_counts(before["character"]["inventory"])
+            if stock["iron-plate"] != 8 or stock["iron-gear-wheel"] != 2 or stock["iron-ore"]:
+                raise RuntimeError(f"Unexpected balance {stock}")
+            saved = restart(root)
+            restored = Controller(Client(root, controller=True), root)
+            after = restored.observation
+            if (not saved["checkpoint"] or saved["hello"]["world_id"] != first["world_id"]
+                    or after["tick"] < before["tick"] or after["character"] != before["character"]
+                    or client.request("entity", ref)["unit_number"] != unit):
+                raise RuntimeError("World, character, inventory or furnace changed across restart")
+            plan = next_step(restored)
+            step = plan.get("step", {})
+            if (plan.get("mode") != "smelting trigger" or step.get("name") != "gather"
+                    or step["arguments"]["resource"] != "iron-ore" or plan["remaining"] != 46):
+                raise RuntimeError(f"Unexpected prerequisite after restart {plan}")
+            print("PASS live RCON, 8 skills, item balance, checkpoint restart and replanning")
+        finally:
+            if metadata.exists():
+                pid = json.loads(metadata.read_text())["pid"]
+                from factorio_runner.locking import process_exists
+                if process_exists(pid):
+                    terminate_owned(root, cfg, owned_process(root, cfg, pid))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--server", action="store_true", help="Also test RCON gameplay and restart")
+    args = parser.parse_args()
+    run(args.binary)
+    if args.server:
+        server_run(args.binary)

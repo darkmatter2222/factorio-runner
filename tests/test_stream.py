@@ -103,3 +103,9 @@ class StreamTests(unittest.TestCase):
         self.assertNotIn('a'*32,console.render(dict(e,time=10),'[11:00:00]'))
         self.assertIsNone(console.render(dict(e,time=20),'[11:00:10]'))
         self.assertIn('PAUSED',console.render(dict(e,time=40),'[11:00:30]'))
+
+    def test_normal_stream_messages_wrap_in_terminal(self):
+        objective='Supplying the lab with ten automation science packs to start research'
+        with patch.dict(os.environ,COLUMNS='55'):
+            output=Console(no_color=True).render(dict(event='skill_started',name='supply',objective=objective),'[12:00:00]')
+        self.assertIn(objective, output)

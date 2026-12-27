@@ -45,6 +45,31 @@ class ReachBridgeTests(unittest.TestCase):
         receipt=self.call('action_status',{'id':'mine-outside'})['result']
         self.assertEqual(receipt['outcome'],'not_started');self.assertEqual(receipt['status'],'failed')
         self.assertIsNone(self.lua.globals().storage.runner.job)
+    def test_target_change_cannot_mine_a_building(self):
+        self.lua.execute('''
+        char.position=entity.position
+        char.update_selected_entity=function() char.selected={name='lab'} end
+        ''')
+        self.assertTrue(self.call('mine',dict(unit_number=20))['ok'])
+        self.lua.execute('assert(char.selected==entity);events[1]();char.selected={name="lab"};events[1]()')
+        self.assertEqual(self.call('job')['result']['reason'],'mining_selection_mismatch')
+        self.assertFalse(self.lua.globals().char.mining_state.mining)
+
+    def test_survey_is_local_to_generated_chunks_and_surface(self):
+        self.lua.execute('''
+        game.players={};game.tick=120;surface.index=1
+        force.is_chunk_charted=function() return false end
+        surface.is_chunk_generated=function(chunk) return chunk[2]==0 end
+        events[1]()
+        ''')
+        def visible(x,y):
+            return self.call('inspect',dict(name='iron-ore',position=dict(x=x,y=y)))['ok']
+        self.assertTrue(visible(-59,1))
+        self.assertFalse(visible(-59,-1))
+        self.assertFalse(visible(1000,1))
+        self.lua.execute('surface.index=2')
+        self.assertFalse(visible(-59,1))
+
     def test_controller_to_real_lua_bridge_approaches_then_mines(self):
         fixture=self.fixture
         class Adapter:

@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 15
+local REVISION = 16
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -29,7 +29,28 @@ end
 local function distance(a,b) return ((a.x-b.x)^2+(a.y-b.y)^2)^0.5 end
 local function charted(p)
   local c=actor()
-  return c.force.is_chunk_charted(c.surface, {math.floor(p.x/32),math.floor(p.y/32)})
+  local x,y=math.floor(p.x/32),math.floor(p.y/32)
+  if c.force.is_chunk_charted(c.surface,{x,y}) then return true end
+  local seen=state().explored
+  return seen and seen[c.surface.index] and seen[c.surface.index][x..','..y] or false
+end
+-- With zero players 2.1 can leave chart requests pending indefinitely.
+-- Remember only generated chunks physically surveyed by the runner, within
+-- the same 32-tile chart request. Never expand visibility from a query.
+local function survey(c)
+  local p=c.position
+  c.force.chart(c.surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}})
+  if not game.players or #game.players~=0 then return end
+  local s=state();s.explored=s.explored or {}
+  local seen=s.explored[c.surface.index] or {}
+  s.explored[c.surface.index]=seen
+  for x=math.floor(p.x/32)-1,math.floor(p.x/32)+1 do
+    for y=math.floor(p.y/32)-1,math.floor(p.y/32)+1 do
+      if math.abs(x*32+16-p.x)<=32 and math.abs(y*32+16-p.y)<=32 and c.surface.is_chunk_generated({x,y}) then
+        seen[x..','..y]=true
+      end
+    end
+  end
 end
 local function find_unit(id)
   local s=state();local c=actor();s.entity_index=s.entity_index or {}
@@ -313,6 +334,7 @@ end
 local function follow_player(p,force)
   local s=state();local c=actor()
   if not p.connected or s.viewer_disabled[p.index] then return end
+  if s.craft_lock and s.craft_viewer==p.index then return end
   if not force and s.followers[p.index]==c.unit_number and p.controller_type==defines.controllers.cutscene then return end
   if p.controller_type==defines.controllers.cutscene then p.exit_cutscene() end
   -- Detach the human avatar; the camera returns to spectator, never human control.
@@ -321,7 +343,7 @@ local function follow_player(p,force)
   start_camera(p,c,s)
 end
 -- Associate the AI character only for a real trigger craft. The viewer
--- returns to the camera within the same request, before another game tick.
+-- must already be following the independent runner.
 local function eligible_follower(c)
   local s=state()
   if s.craft_viewer or #game.connected_players~=1 or c.player or c.associated_player then return nil end
@@ -352,21 +374,42 @@ local function release_craft_viewer(s,leaving)
   if c and c.valid and c.associated_player and c.associated_player.index==s.craft_viewer then
     c.associated_player=nil
   end
-  s.craft_viewer=nil
+  local lock=s.craft_lock
+  if lock and lock.group.valid then
+    if p and p.valid and p.permission_group==lock.group then
+      if lock.prior and lock.prior.valid then lock.prior.add_player(p)
+      else lock.group.remove_player(p) end
+    end
+    if #lock.group.players==0 then lock.group.destroy() end
+  end
+  s.craft_lock=nil;s.craft_viewer=nil
   if p and p.valid and p.connected and not leaving and c and c.valid and c.health>0
       and p.controller_type==defines.controllers.spectator and not s.viewer_disabled[p.index] then
     start_camera(p,c,s)
   end
 end
--- Only the runner character may be linked beneath the follower camera.
--- Finish all controller transitions within this request, before the next tick.
-local function prepare_player_craft(p,c,s)
+-- The engine can omit production credit if the player leaves character
+-- control before the final crafting tick. Keep the sole non-admin follower
+-- read-only for this one bounded queue. Never edit an existing group.
+local function prepare_player_craft(p,c,s,locked)
   require_before_action(not p.cutscene_character and not p.character,'Viewer already has a character')
   p.exit_cutscene()
   s.craft_viewer=p.index;s.player_craft=true
   local ok,err=pcall(function()
     assert(p.controller_type==defines.controllers.spectator,'Expected spectator')
+    if locked then
+      assert(p.admin==false,'Cannot restrict admin controls')
+      local group=assert(game.permissions.create_group(),'Cannot isolate viewer controls')
+      s.craft_lock={group=group,prior=p.permission_group,deadline=game.tick+1800}
+      for _,action in pairs(defines.input_action) do
+        group.set_allows_action(action,false)
+        assert(not group.allows_action(action),'Viewer controls not isolated')
+      end
+      group.add_player(p)
+      assert(p.permission_group==group,'Failed to lock viewer controls')
+    end
     p.set_controller{type=defines.controllers.character,character=c}
+    if locked then p.zoom=s.viewer_zoom[p.index] or 1 end
     assert(p.controller_type==defines.controllers.character and p.character==c,'Runner character binding failed')
   end)
   if not ok then
@@ -378,7 +421,9 @@ local function viewer_status()
   local s=state();local out={}
   for _,p in pairs(game.connected_players) do
     out[#out+1]={name=p.name,index=p.index,controller=p.controller_type,
-      following=s.followers[p.index]==actor().unit_number and p.controller_type==defines.controllers.cutscene,
+      following=s.followers[p.index]==actor().unit_number and
+        (p.controller_type==defines.controllers.cutscene or
+          (s.craft_lock~=nil and s.craft_viewer==p.index and p.character==s.character)),
       ai_character=actor().unit_number,zoom=s.viewer_zoom[p.index] or 1,disabled=s.viewer_disabled[p.index] or false}
   end
   return {tick=game.tick,mode='spectator-follow',viewers=out,error=s.viewer_error}
@@ -465,6 +510,7 @@ handlers.observe=function()
   local tech=c.force.current_research
   local follower,warning=trigger_viewer(c)
   return {world_id=s.world_id,tick=game.tick,trigger_craft_available=follower~=nil,
+    locked_player_trigger=follower~=nil and follower.admin==false and game.permissions~=nil,
     trigger_craft_warning=warning,shore_survey=true,steam_layout=true,player_trigger=true,character={position=c.position,health=c.health,
     unit_number=c.unit_number,inventory=inventory(c.get_main_inventory()),crafting_queue=c.crafting_queue},
     research=tech and tech.name or nil,research_progress=c.force.research_progress,
@@ -640,7 +686,9 @@ handlers.mine=function(a)
   local j=newjob('mine',integer(a.ticks or 120,1,1800))
   j.target_item=a.item;j.target_count=target_count
   j.target=e.position;j.entity=e;j.entity_name=e.name
-  c.update_selected_entity(e.position)
+  -- Never hover by position. A lab or drill can cover the requested ore.
+  c.selected=e
+  if c.selected~=e then finish('blocked','mining_selection_mismatch') end
   return {status=j.status,kind=j.kind,deadline=j.deadline}
 end
 handlers.craft=function(a)
@@ -649,6 +697,8 @@ handlers.craft=function(a)
   local spec={recipe=a.recipe,count=integer(a.count or 1,1,1000)}
   local s=state()
   local crafter=c
+  require_before_action(not a.locked_player or (a.player_craft==true and a.recipe=='lab'
+    and a.trigger_technology=='automation-science-pack'),'Locked follower only supports the lab trigger')
   require_before_action(not a.player_craft or a.trigger_technology,'Need a live craft trigger')
   if a.trigger_technology then
     local t=c.force.technologies[a.trigger_technology]
@@ -675,7 +725,7 @@ handlers.craft=function(a)
       require_before_action(c.get_item_count{name=name,quality='normal'}>=count,'Missing trigger ingredient: '..name)
     end
     if a.player_craft then
-      prepare_player_craft(p,c,s)
+      prepare_player_craft(p,c,s,a.locked_player)
       crafter=p
     else
       -- Preserve the semantics of outstanding revision 12 receipts.
@@ -684,10 +734,10 @@ handlers.craft=function(a)
     end
   end
   -- A cutscene player has no manual crafter in 2.1. Queue while bound to
-  -- the runner, then restore the camera before returning control to the engine.
+  -- the runner, then restore the camera immediately unless input is locked.
   local ok,n=pcall(function()
     local queued=crafter.begin_crafting(spec)
-    if queued>0 and a.player_craft then
+    if queued>0 and a.player_craft and not a.locked_player then
       start_camera(crafter,c,s)
       assert(crafter.controller_type==defines.controllers.cutscene and
              crafter.cutscene_character==c,'Follower camera binding failed after queue')
@@ -1004,7 +1054,7 @@ local function bootstrap(world)
   c.insert{name='iron-plate',count=8};c.insert{name='burner-mining-drill',count=1}
   c.insert{name='stone-furnace',count=1};c.insert{name='pistol',count=1};c.insert{name='firearm-magazine',count=10}
   storage.runner.initialized=true
-  force.chart(surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}})
+  survey(c)
   return hello()
 end
 local argument_names={
@@ -1012,7 +1062,7 @@ local argument_names={
  entity='name position unit_number',resources='center radius name',recipes='name query product enabled_only',
  technology='name',job='',modules='',evidence='',viewers='',action_status='id',
  walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks item count',
- craft='recipe count trigger_technology player_craft',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
+ craft='recipe count trigger_technology player_craft locked_player',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
  build_sites='item center radius direction survey expanded',spatial='entities',layout='entities access candidates',
  transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
  research='technology',rotate='name position unit_number reverse',launch='name position unit_number',cancel='',
@@ -1084,6 +1134,13 @@ script.on_event(defines.events.on_cutscene_finished,cutscene_ended)
 script.on_event(defines.events.on_tick,function()
   if not storage.runner then return end
   local s=state();local c=s.character
+  if s.craft_lock then
+    local p=game.get_player(s.craft_viewer)
+    if game.tick>=s.craft_lock.deadline or not p or not p.connected or p.admin
+       or p.permission_group~=s.craft_lock.group or p.character~=c or #game.connected_players~=1 then
+      release_craft_viewer(s)
+    end
+  end
   if s.craft_viewer and (not c or not c.valid or c.health<=0 or not c.crafting_queue or #c.crafting_queue==0) then
     release_craft_viewer(s)
   end
@@ -1098,7 +1155,7 @@ script.on_event(defines.events.on_tick,function()
       local hud_ok,hud_err=pcall(update_hud,p);if not hud_ok then s.hud_error=tostring(hud_err) end
     end
   end
-  if game.tick%120==0 then local p=c.position;c.force.chart(c.surface,{{p.x-32,p.y-32},{p.x+32,p.y+32}}) end
+  if game.tick%120==0 then survey(c) end
   local j=s.job;if not j or j.status~='running' then return end
   if j.approach_entity then
     if not j.approach_entity.valid then finish('blocked','approach_target_unavailable');return end
@@ -1109,7 +1166,9 @@ script.on_event(defines.events.on_tick,function()
     if j.target_item and c.get_item_count{name=j.target_item,quality='normal'}>=j.target_count then finish('done','inventory_target');return end
     if not j.entity.valid then finish('done','target_depleted');return end
     if not c.can_reach_entity(j.entity) then finish('blocked','out_of_reach');return end
-    if c.selected~=j.entity then c.update_selected_entity(j.target) end;c.mining_state={mining=true,position=j.target}
+    if c.selected~=j.entity then finish('blocked','mining_selection_mismatch');return end
+    if module_owner(j.entity) then finish('blocked','protected_entity');return end
+    c.mining_state={mining=true,position=j.target}
   elseif j.kind=='walk' and j.path then
     local waypoint=j.path[j.waypoint]
     while waypoint and distance(c.position,waypoint.position)<0.3 do

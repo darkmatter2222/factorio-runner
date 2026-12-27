@@ -9,6 +9,8 @@ independently or queue it as research. Report any remaining lock.
 Use the complete surveyed steam installation step exactly. Never guess pump positions
 or build through work_order. Check planning.crafting for direct craft limits,
 missing inputs and locked recipes. Only supply packs actually in inventory.
+When reserve_inputs is true, copy the exact step and count. Keep prepared plates
+and gears for their intended use. Never treat recycling as the source of ore.
 While awaiting_load, prepare the offered ingredients until science is unlocked,
 then supply the installed lab and select eligible science. Only verified working demand proves operational power.
 After repeated reads choose a grounded skill. Inspect only a specific new missing fact.

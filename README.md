@@ -34,17 +34,19 @@ and `runtime/player.jsonl`. Model schema errors go to `runtime/last-model-error.
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Keep runtime and saves. Bridge 15 searches for a complete steam layout and a
+Keep runtime and saves. Bridge 16 searches for a complete steam layout and a
 safe construction position, then checks whether the lab actually draws power.
-It can temporarily link the runner character beneath the follower camera to
-attempt one native player craft for a missing research trigger.
+For one lab craft, an eligible non-admin follower can stay linked to the
+runner with game controls temporarily disabled. The controller checks the actual
+technology afterward. A playerless craft can produce a lab without unlocking science.
 The Steam viewer launches windowed with audio disabled.
 To upgrade, stop the player with Ctrl+C, close the viewer, pull main, run
 `python runner.py restart` and launch `play.cmd`.
 
 See [standalone setup, skills, recovery and validation](docs/STANDALONE_PLAYER.md).
-The implementation has automated regression coverage; live Qwen/Steam timing, power,
-science and a full rocket run still need testing. No guaranteed victory is claimed.
+Run the [isolated headless tests](docs/VALIDATION.md) to exercise the game
+engine, RCON, production and save recovery. A connected Steam follower, live
+Qwen and the full rocket run require separate validation.
 
 ---
 

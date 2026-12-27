@@ -168,6 +168,23 @@ class SteamTests(unittest.TestCase):
         self.assertEqual(record['method'],'player')
         self.assertNotIn('step',next_step(Controller(self.game,self.root)))
 
+    def test_previous_player_attempt_allows_only_one_locked_followup(self):
+        self.c.state['steam_plant']={'status':'awaiting_load'}
+        self.c.state['trigger_attempts']['automation-science-pack']['method']='player'
+        original=self.game.request
+        def request(op,*args):
+            result=original(op,*args)
+            if op=='observe':result['locked_player_trigger']=True
+            return result
+        self.game.request=request
+        run_loop(self.c,cycles=240)
+        run_loop(Controller(self.game,self.root),cycles=40)
+        crafts=[args for op,args,_ in self.game.calls if op=='craft' and args.get('locked_player')]
+        self.assertEqual(crafts,[dict(recipe='lab',count=1,trigger_technology='automation-science-pack',
+                                      player_craft=True,locked_player=True)])
+        self.assertEqual(self.c.state['trigger_attempts']['automation-science-pack']['method'],'locked_player')
+        self.assertTrue(next_step(self.c)['waiting_for_credit'])
+
     def test_energized_lab_receives_live_pack_shortfall(self):
         self.c.state['steam_plant']={'lab':81,'generator':80,'status':'awaiting_load'}
         self.game.entities[81]={'unit_number':81,'name':'lab'}
@@ -264,3 +281,49 @@ class PlayerCraftTests(unittest.TestCase):
         self.assertNotIn('outcome',reply)
         self.assertIsNone(self.b.g.char.player)
         self.assertEqual(self.b.g.viewer.controller_type,3)
+
+
+    def locked_setup(self):
+        self.args.update(locked_player=True, trigger_technology='automation-science-pack')
+        self.b.lua.execute('''
+        force.technologies['automation-science-pack']=force.technologies.red
+        defines.input_action={walk=1,craft=2}
+        viewer.admin=false
+        original={valid=true,add_player=function(p) p.permission_group=original end}
+        viewer.permission_group=original
+        group={valid=true,players={},denied={}}
+        group.set_allows_action=function(id,value) group.denied[id]=not value end
+        group.allows_action=function(id) return not group.denied[id] end
+        group.add_player=function(p) p.permission_group=group end
+        group.destroy=function() group.valid=false end
+        game.permissions={create_group=function() return group end}
+        ''')
+
+    def test_locked_queue_releases_on_completion_timeout_and_disconnect(self):
+        for event in ['char.crafting_queue={};events[1]()','game.tick=1901;events[1]()','events[5]({player_index=7})']:
+            with self.subTest(event=event):
+                self.setUp()
+                self.locked_setup()
+                self.assertTrue(self.b.call('observe')['result']['locked_player_trigger'])
+                for _ in range(2):
+                    reply=self.b.call('craft',self.args)
+                    self.assertTrue(reply['ok'],reply)
+                self.b.lua.execute('''
+                    game.tick=180;events[1]()
+                    assert(viewer.permission_group==group and group.denied[1] and group.denied[2])
+                    assert(viewer.character==char and crafted==1)
+                ''')
+                self.assertTrue(self.b.call('viewers')['result']['viewers'][0]['following'])
+                self.b.lua.execute(event)
+                self.b.lua.execute('assert(viewer.permission_group==original and not group.valid and not char.player)')
+                self.assertFalse(self.b.g.force.technologies.red.researched)
+
+    def test_locked_queue_fails_closed_for_admin_or_unrestricted_controls(self):
+        for statement in ['viewer.admin=true','group.allows_action=function() return true end',
+                          'group.add_player=function() end','viewer.begin_crafting=function() return 0 end']:
+            with self.subTest(statement=statement):
+                self.setUp()
+                self.locked_setup()
+                self.b.lua.execute(statement)
+                self.assertFalse(self.b.call('craft',self.args)['ok'])
+                self.b.lua.execute('assert(viewer.permission_group==original and not char.player and crafted==0)')

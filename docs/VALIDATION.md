@@ -1,3 +1,43 @@
+# Revision 16 engine regression
+
+Use the official Linux headless Factorio 2.1.28 executable. From the repository root run
+
+```sh
+python -m unittest discover -s tests -v
+python tools/headless_regression.py --binary /path/to/factorio/bin/x64/factorio --server
+```
+
+The first stage runs a 14,500-tick benchmark in a temporary world. Only the
+test mod creates fixtures. It places a lab over copper and checks that the
+real bridge mines exactly two ore with a duplicate command and leaves the
+lab intact. A separate steam layout must power a radar and a lab. Real
+smelting must unlock electronics and steam power. The last check distinguishes
+producing a lab from obtaining native technology credit. On build 88205
+the playerless lab craft returned **credit=false**. A passing fixture means
+the bridge reported the actual result. It does not certify an unlock.
+
+The optional `--server` stage uses a second temporary world, random loopback
+ports, normal speed, the standard starter kit and no fixture mod. It exercises
+eight controller skills, verifies material balance, takes a named checkpoint,
+restarts the owned server and checks identity, inventory, the furnace and
+the next live production prerequisite. Neither stage reads your local
+configuration, game saves or model credentials. Omit `--server` for the
+benchmark alone.
+
+A separate longer 2.1.28 run completed 31 controller skills over three
+checkpoint restarts. It produced 50 iron and 15 copper plates and crafted
+one lab. The controller observed both early production unlocks, persisted
+the missing lab credit and avoided a duplicate craft after restart. Scripted
+skill requests and the built-in prerequisite planner drove this run.
+
+For the outstanding viewer check, stop the controller, close the old viewer,
+pull main, run `python runner.py restart`, then `play.cmd`. Check for bridge
+16, one following non-admin viewer and a single `locked_player` lab craft.
+Verify the follower cannot steer, spectator mode returns, permissions are
+restored, and the live technology and recipe both unlock before counting
+science progress. Record Qwen decisions, Steam rendering, powered lab
+research and rocket launch separately. Do not infer these from a server test.
+
 # Revision 15 wrapping follower HUD
 
 The Lua tests check saved-frame replacement, bottom alignment, flexible label
@@ -14,7 +54,7 @@ Lua tests exercise saved-panel migration, scaling and long captions. A mock play
 rejects crafts while in cutscene mode and exercises zero queued, queue exceptions,
 camera failure after queueing, duplicate receipts, cleanup and disconnect.
 
-For live verification, restart into bridge 15 and open `play.cmd`. Check a half-width
+For live verification, restart into bridge 16 and open `play.cmd`. Check a half-width
 viewer and a maximized viewer. Confirm the bottom bar stays clear of the character
 and the minimap. During a trigger craft, verify the camera remains on the runner,
 the actual inventory changes and the technology is credited before claiming success.
@@ -50,7 +90,7 @@ it attempted one associated lab craft, reported the lock and navigated to the su
 point. No private logs or save data are needed by the regression suite.
 
 For live verification, stop the player, close the viewer, pull main, run
-`python runner.py restart` and check for bridge revision 15. Start `play.cmd`.
+`python runner.py restart` and check for bridge revision 16. Start `play.cmd`.
 Check the windowed muted camera, readable panel, live character movement and
 the trigger outcome. In the detailed log, only `TRIGGER VERIFIED` confirms the research. Steam,
 live Qwen, native trigger credit, a real power plant and a rocket still need a live run.

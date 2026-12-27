@@ -115,7 +115,7 @@ def start(root=ROOT, watch=False, controller=False, save_path=None):
             '--rcon-password', password, '--server-settings', str(root / 'runtime/server-settings.json')]
         kwargs = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
         with (root / 'runtime/server.log').open('a') as log:
-            process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **kwargs)
+            process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs)
         write_json(root / 'runtime/server-process.json', {'pid': process.pid, 'save': str(selected)})
         deadline = time.monotonic() + cfg['startup_timeout']
         last_error = ''

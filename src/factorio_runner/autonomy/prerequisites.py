@@ -173,23 +173,37 @@ def next_step(c):
     # Stock alone cannot establish that a craft trigger was credited.
     for tech in ready:
         trigger = tech.get('trigger') or {}
-        if trigger.get('type') != 'craft-item' or trigger.get('count', 1) != 1:
+        if trigger.get('type') != 'craft-item':
             continue
         item = trigger['item']
         if isinstance(item, dict):
             item = item['name']
+        quantity = trigger.get('count', 1)
+        if quantity != 1:
+            # The starter plates and collected goods do not prove production.
+            # Ask for only the unproduced balance, in small furnace batches.
+            if item in ('iron-plate','copper-plate') and isinstance(c.observation.get('production'),dict):
+                remaining = quantity - c.observation['production'].get(item,0)
+                if remaining > 0:
+                    step = material_step(c, recipes, stock, item, stock[item] + min(10,remaining))
+                    if step and not failed(c, step):
+                        return {'technology':tech['name'], 'target':item, 'mode':'smelting trigger',
+                                'remaining':remaining, 'step':step}
+            continue
         previous = c.state.get('trigger_attempts', {}).get(tech['name'])
         method = 'character'
         if c.observation.get('trigger_craft_available') is True:
             method = 'player' if c.observation.get('player_trigger') else 'associated'
+            if tech['name']=='automation-science-pack' and item=='lab' and c.observation.get('locked_player_trigger'):
+                method='locked_player'
         # Only advance to a distinct real crafting method, never downgrade.
-        methods = ['character', 'associated', 'player']
+        methods = ['character', 'associated', 'player', 'locked_player']
         if previous and methods.index(method) <= methods.index(previous.get('method','character')):
             continue
         step = material_step(c, recipes, stock, item, stock[item] + 1)
         if step and not failed(c, step):
             return {'technology': tech['name'], 'target': item, 'mode': 'craft-item',
-                    'method': method, 'step': step}
+                    'method': method, 'step': step, 'reserve_inputs':method=='locked_player'}
 
     # Supply a bounded first batch for a real science dependency, never queue a trigger.
     science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
@@ -228,7 +242,8 @@ def next_step(c):
     missing_credit = [t['name'] for t in ready if attempts.get(t['name'], {}).get('credited') is False]
     # Prepare only the inputs for a small first batch while a verified
     # production trigger is still locked. Never queue its disabled recipe.
-    if missing_credit and (c.state.get('steam_plant') or {}).get('status')=='awaiting_load':
+    awaiting = (c.state.get('steam_plant') or {}).get('status')=='awaiting_load'
+    if missing_credit and awaiting:
         locked=c.craft_options['locked_by_trigger']
         for r in recipes:
             if r['name'] not in locked or locked[r['name']] not in missing_credit or not r['name'].endswith('-science-pack'):
@@ -240,11 +255,11 @@ def next_step(c):
                 step=material_step(c,recipes,stock,ing['name'],target)
                 if step and not failed(c,step):
                     return {'mode':'science preparation','target':ing['name'],'step':step,
-                            'waiting_for':locked[r['name']]}
+                            'waiting_for':locked[r['name']], 'reserve_inputs':True}
     reasons = []
     if missing_credit:
         reasons.append('No live research credit for ' + ', '.join(missing_credit))
-        if not c.observation.get('trigger_craft_available') and any(attempts[k].get('method') not in ('associated','player') for k in missing_credit):
+        if not c.observation.get('trigger_craft_available') and any(attempts[k].get('method') not in ('associated','player','locked_player') for k in missing_credit):
             reasons.append('One connected Steam follower is needed for an associated craft')
     if c.state.get('steam_plant'):
         plant=c.state['steam_plant']
@@ -257,6 +272,9 @@ def next_step(c):
             reasons.append('Shore surveyed. Recheck pump placement, validate steam ports and route poles to a load before building')
         else:
             reasons.append('Unpowered lab. Survey charted water, validate steam ports and route poles to a load before building')
-    return {'reason': '. '.join(reasons) or 'No supported material step. Choose a verified layout or another prerequisite.',
+    # Preserve the prepared kit. Recheck the live frontier and viewer instead
+    # of spending it on unrelated crafts while this is the only remaining gate.
+    held = bool(missing_credit and awaiting and len(missing_credit)==len(ready))
+    return {'waiting_for_credit':held,'reason': '. '.join(reasons) or 'No supported material step. Choose a verified layout or another prerequisite.',
             'ready': [t['name'] for t in ready], 'trigger_attempts': attempts,
             'surveyed_pump_site': c.state.get('shore_survey') if powerless else None}
