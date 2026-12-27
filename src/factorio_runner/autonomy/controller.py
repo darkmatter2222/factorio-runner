@@ -47,7 +47,7 @@ class Controller:
         with path.open('a',encoding='utf-8') as f:f.write(json.dumps(event)+'\n')
         self.emit_callback(event)
     def public(self,action,objective=None,*,outcome=None,blocker=None):
-        def limit(text):return text.encode('utf-8')[:200].decode('utf-8',errors='ignore')
+        def limit(text):return text.encode('utf-8')[:240].decode('utf-8',errors='ignore')
         args={'action':limit(action)}
         if objective:args['objective']=limit(objective)
         if outcome is not None:args['outcome']=limit(outcome)
@@ -509,7 +509,7 @@ class Controller:
             gained=', '.join(f'+{v} {k}' for k,v in delta.items() if v>0)
             self.public('Completed '+a['name'],outcome=gained or a['name']+' completed',blocker='')
         else:
-            self.public(status+': '+a['name'],blocker=(reason or status).encode()[:200].decode(errors='ignore'))
+            self.public(status+': '+a['name'],blocker=reason or status)
         self.save()
     def tick(self):
         old=self.observation;self.observation=self.client.request('observe')

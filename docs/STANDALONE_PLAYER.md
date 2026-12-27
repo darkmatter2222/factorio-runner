@@ -8,18 +8,20 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 14 anchors Factorio AI across the bottom
-of the follower window. The two rows show the current objective and activity,
+runner.local.json and runtime directory. Bridge 15 anchors Factorio AI across the bottom
+of the follower window. The bar shows the current objective and activity,
 plus the last result or a blocker. Wide windows also show coordinates and research.
-Small windows use compact type. Hover for the full text of shortened captions.
+Long captions wrap at the current font size. The bar grows upward and shrinks
+again for shorter text. Exceptionally long messages scroll within the bottom
+40% of the window so the character stays visible. Small windows use compact type.
 Resizing the window or changing UI scale repositions the bar automatically.
 Camera zoom stays independent. New viewers launch windowed with audio disabled.
 
-To upgrade an existing world from bridge 13 or earlier,
+To upgrade an existing world from bridge 14 or earlier,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
-Confirm `RESTART READY` shows `bridge_revision=14`. Keep the existing world.
+Confirm `RESTART READY` shows `bridge_revision=15`. Keep the existing world.
 
 The bridge now checks the player setting on the follower only. Startup reads the
 world again after the follower joins, before announcing `GAME READY`. If an optional
@@ -401,4 +403,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 14 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 15 restart above.

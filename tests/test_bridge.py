@@ -93,17 +93,24 @@ class BridgeTests(unittest.TestCase):
                 self.assertTrue(result['ok'],result)
                 self.assertNotIn('hud_error',result['result'])
                 self.assertTrue(self.g.removed)
-                frame=self.g.panel.runner_status
-                self.assertEqual(frame.location.x,int(8*scale))
-                self.assertGreaterEqual(frame.location.y,height*0.8)
-                self.assertLessEqual(frame.location.y+frame.style.height*scale,height)
+                dock=self.g.panel.runner_dock
+                frame=dock.runner_status
+                self.assertEqual(dock.location.x,int(8*scale))
+                self.assertGreaterEqual(dock.location.y,height*0.60-1)
+                self.assertLessEqual(dock.location.y+dock.style.height*scale,height)
                 self.assertAlmostEqual(frame.style.width*scale,width-16*scale,delta=scale)
-                row=frame.ribbon
+                self.assertIsNone(frame.style.height)
+                self.assertTrue(dock.gap.style.vertically_stretchable)
+                self.assertTrue(dock.gap.ignored_by_interaction)
+                self.assertEqual(dock.style.vertical_align,'bottom')
+                self.assertEqual(frame.body.vertical_scroll_policy,'auto')
+                self.assertEqual(frame.body.style.maximal_height,dock.style.height-24)
+                row=frame.body.ribbon
                 self.assertEqual(row.direction,'horizontal')
                 self.assertEqual(row.stats.visible,width/scale>=1236)
                 self.assertEqual(row.brand.visible,width/scale>=466)
-                self.assertTrue(row.story.headline.style.single_line)
-                self.assertTrue(row.story.detail.style.single_line)
+                self.assertFalse(row.story.headline.style.single_line)
+                self.assertFalse(row.story.detail.style.single_line)
                 fonts=self.g.data.raw.font
                 self.assertEqual(fonts[row.story.headline.style.font].size,27 if width/scale>=736 else 20)
                 if width/scale>=736:
@@ -111,18 +118,61 @@ class BridgeTests(unittest.TestCase):
                     self.assertEqual(fonts[row.brand.headline.style.font].size,35)
                     self.assertEqual(row.story.headline.caption,'Gathering copper ore for lab crafting')
 
+    def test_hud_replaces_fixed_ribbon_and_keeps_complete_lab_objective(self):
+        self.make_hud()
+        self.lua.execute("""
+        panel.runner_status={ribbon={},destroy=function() removed=true;panel.runner_status=nil end}
+        viewer.display_resolution={width=960,height=1000};viewer.display_scale=0.75
+        """)
+        objective='Supplying the lab with automation science packs to start researching automation'
+        result=self.call('announce',{'objective':objective,'outcome':'+1 lab'},'lab')
+        self.assertNotIn('hud_error',result['result'])
+        self.assertTrue(self.g.removed)
+        frame=self.g.panel.runner_dock.runner_status
+        row=frame.body.ribbon
+        self.assertTrue(row.stats.visible)
+        self.assertEqual(row.story.headline.caption,objective)
+        self.assertIn('+1 lab',row.story.detail.caption)
+        for column in (row.brand,row.story,row.stats):
+            for label in (column.headline,column.detail):
+                self.assertFalse(label.style.single_line)
+                self.assertFalse(label.style.vertically_squashable)
+                self.assertIsNone(label.style.height)
+        self.call('announce',{'objective':'Research automation'},'short')
+        self.assertEqual(row.story.headline.caption,'Research automation')
+        self.assertIsNone(frame.style.height)
+
+    def test_hud_preserves_full_protocol_length_from_controller(self):
+        from unittest.mock import Mock
+        from factorio_runner.autonomy.controller import Controller
+        self.make_hud()
+        controller=Mock()
+        def announce(op,args,identity):
+            result=self.call(op,args,identity)
+            self.assertTrue(result['ok'],result)
+            return result['result']
+        controller.client.request.side_effect=announce
+        objective='銅'*80
+        blocker='Waiting for supplies ' + 'a'*219
+        self.assertEqual(len(blocker.encode()),240)
+        Controller.public(controller,'Planning',objective,blocker=blocker)
+        controller.event.assert_not_called()
+        story=self.g.panel.runner_dock.runner_status.body.ribbon.story
+        self.assertEqual(story.headline.caption,objective)
+        self.assertEqual(story.detail.caption,blocker)
+
     def test_hud_prioritizes_blockers_and_live_jobs_over_stale_state(self):
         self.make_hud()
         self.lua.execute("viewer.display_resolution.width=1440;force.current_research={name='steam-power'};force.research_progress=0.45")
         objective='Mining '+'銅'*65
         self.call('announce',{'objective':objective,'outcome':'+10 copper-plate','blocker':'No fuel'},'a')
-        row=self.g.panel.runner_status.ribbon
+        row=self.g.panel.runner_dock.runner_status.body.ribbon
         self.assertEqual(row.brand.detail.caption,'BLOCKED')
         self.assertEqual(row.story.detail.caption,'No fuel')
         self.assertEqual(row.story.detail.style.font_color.r,1)
         self.assertIn('45%',row.stats.detail.caption)
         self.assertIn(objective,row.story.headline.tooltip)
-        self.assertTrue(row.story.headline.caption.endswith('...'))
+        self.assertEqual(row.story.headline.caption,objective)
         self.lua.execute("storage.runner.job={kind='mine',status='running'}")
         self.call('announce',{'action':'Executing gather','blocker':''},'b')
         self.assertEqual(row.brand.detail.caption,'MINING')
@@ -138,7 +188,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(a['ok'],a);self.assertNotIn('hud_error',a['result'])
         self.lua.execute('game.tick=200')
         self.call('announce',{'action':'Walking','chat':True},'public-2')
-        self.assertIn('Build power',self.g.panel.runner_status.ribbon.story.headline.caption)
+        self.assertIn('Build power',self.g.panel.runner_dock.runner_status.body.ribbon.story.headline.caption)
         self.assertEqual(self.g.chats,1)
         self.lua.execute('game.tick=400')
         self.call('announce',{'action':'Arrived','chat':True},'public-3')

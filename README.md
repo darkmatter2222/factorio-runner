@@ -24,8 +24,9 @@ Steam, starts/resumes the isolated world and opens the follower viewer.
 
 Run **`play.cmd`** in Windows Terminal for a color-coded play-by-play.
 Green marks results, amber marks thinking and work in progress, and red flags
-failures or blockers. The two-line Factorio AI bar spans the bottom of the follower
-window, leaving the player and minimap clear. Hover for the full text.
+failures or blockers. The Factorio AI bar spans the bottom of the follower
+window. It wraps text and grows upward for longer messages, then shrinks again.
+Exceptionally long messages scroll within the bottom 40% of the window.
 
 Use `play.cmd --verbose` for detailed events, `--no-color` for plain text or
 `--json-logs` for machine output. Full diagnostics stay in `runtime/player.log`
@@ -33,7 +34,7 @@ and `runtime/player.jsonl`. Model schema errors go to `runtime/last-model-error.
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Keep runtime and saves. Bridge 14 searches for a complete steam layout and a
+Keep runtime and saves. Bridge 15 searches for a complete steam layout and a
 safe construction position, then checks whether the lab actually draws power.
 It can temporarily link the runner character beneath the follower camera to
 attempt one native player craft for a missing research trigger.

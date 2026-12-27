@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 14
+local REVISION = 15
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -200,33 +200,37 @@ local function recipe_categories(recipe)
   for _,category in ipairs(recipe.additional_categories or {}) do result[#result+1]=category end
   return result
 end
--- Bound the ribbon to two lines. Keep the full text available on hover.
-local function hud_text(text,width,size)
-  local used=0
-  for i=1,#text do
-    local b=text:byte(i)
-    if b<128 or b>=192 then
-      used=used+size*(b>=192 and 1 or b==32 and 0.28 or 0.55)
-      if used>width-size then return text:sub(1,i-1)..'...' end
-    end
-  end
-  return text
-end
+-- Let Factorio measure the actual font and wrap the complete captions. A
+-- transparent spacer absorbs unused height, so only the bottom bar is painted.
 local function update_hud(p)
   local s=state();local c=actor()
   local root=p.gui.screen
-  local frame=root.runner_status
-  if frame and not frame.ribbon then frame.destroy();frame=nil end
-  if not frame then
-    frame=root.add{type='frame',name='runner_status',direction='vertical'}
-    local row=frame.add{type='flow',name='ribbon',direction='horizontal'}
+  if root.runner_status then root.runner_status.destroy() end -- saved pre-15 frame
+  local dock=root.runner_dock
+  if not dock then
+    dock=root.add{type='flow',name='runner_dock',direction='vertical'}
+    dock.style.vertical_spacing=0
+    dock.style.vertical_align='bottom'
+    local gap=dock.add{type='empty-widget',name='gap',ignored_by_interaction=true}
+    gap.style.vertically_stretchable=true
+    gap.style.vertically_squashable=true
+    local bar=dock.add{type='frame',name='runner_status',direction='vertical'}
+    bar.style.padding=12
+    bar.style.vertically_stretchable=false
+    local pane=bar.add{type='scroll-pane',name='body',
+      horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
+    pane.style.padding=0
+    pane.style.vertically_stretchable=false
+    local row=pane.add{type='flow',name='ribbon',direction='horizontal'}
     row.style.horizontal_spacing=12
+    row.style.vertical_align='center'
     for _,name in ipairs({'brand','story','stats'}) do
       local column=row.add{type='flow',name=name,direction='vertical'}
-      column.style.vertical_spacing=0
+      column.style.vertical_spacing=2
       for _,line in ipairs({'headline','detail'}) do
         local label=column.add{type='label',name=line,caption=''}
-        label.style.single_line=true
+        label.style.single_line=false
+        label.style.vertically_squashable=false
       end
     end
   end
@@ -234,17 +238,23 @@ local function update_hud(p)
   local screen=p.display_resolution
   local width=math.max(1,math.floor(screen.width/scale)-16)
   local compact=width<720 or screen.height/scale<560
-  local height=compact and 68 or 96
-  frame.style.padding=8
+  -- Cap only the scroll viewport for unusually long messages. The frame
+  -- itself has no fixed height and shrinks again when the text gets shorter.
+  local height=math.max(1,math.floor(screen.height/scale*0.40)-8)
+  dock.style.width=width
+  dock.style.height=height
+  dock.location={x=math.floor(8*scale),y=math.max(0,screen.height-math.ceil((height+8)*scale))}
+  local frame=dock.runner_status
   frame.style.width=width
-  frame.style.height=height
-  frame.location={x=math.floor(8*scale),y=math.max(0,screen.height-math.ceil((height+8)*scale))}
-  local row=frame.ribbon
-  local brand=width>=450 and (compact and 122 or 184) or 0
+  frame.body.style.width=math.max(1,width-24)
+  frame.body.style.maximal_height=math.max(1,height-24)
+  local row=frame.body.ribbon
+  local brand=width>=450 and (compact and 132 or 194) or 0
   local stats=width>=1220 and 282 or 0
   row.brand.visible=brand>0
   row.stats.visible=stats>0
-  local space=width-20-(brand>0 and brand+12 or 0)-(stats>0 and stats+12 or 0)
+  -- Reserve room for frame padding and the optional vertical scrollbar.
+  local space=width-52-(brand>0 and brand+12 or 0)-(stats>0 and stats+12 or 0)
   local n=s.narration or {}
   local job=s.job
   local green,amber,red={r=0.39,g=1,b=0.61},{r=1,g=0.75,b=0.32},{r=1,g=0.39,b=0.39}
@@ -277,12 +287,12 @@ local function update_hud(p)
     label.style.font=compact and 'runner-hud-compact' or role=='title' and 'runner-hud-title' or 'runner-hud-body'
     label.style.width=w
     label.style.font_color=ink
-    label.caption=role and text or hud_text(text,w,compact and 20 or 27)
+    label.caption=text
     label.tooltip=tip
   end
   if brand>0 then
     line(row.brand.headline,'Factorio AI',brand,{r=1,g=0.88,b=0.69},'title')
-    line(row.brand.detail,phase,brand,tint,'phase')
+    line(row.brand.detail,phase,brand,tint)
   end
   line(row.story.headline,brand>0 and objective or phase..'  '..objective,math.max(space,1),brand>0 and white or tint)
   line(row.story.detail,detail,math.max(space,1),color)
