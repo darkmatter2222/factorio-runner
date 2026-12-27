@@ -32,7 +32,7 @@ class BridgeTests(unittest.TestCase):
           is_chunk_charted=function() return true end,recipes={gear={enabled=true}},
           get_item_production_statistics=function() return {input_counts={}} end}
         crafted=0; consumed=0
-        surface={name='nauvis',request_path=function(spec) return 9 end,can_place_entity=function() return true end}
+        surface={name='nauvis',find_entities_filtered=function() return {} end,request_path=function(spec) return 9 end,can_place_entity=function() return true end}
         entity={valid=true,name='stone-furnace',type='furnace',position={x=2,y=0},unit_number=20,
           force=force,minable=true,energy=0,get_max_inventory_index=function() return 0 end,get_recipe=function() return nil end}
         surface.find_entity=function(name,p) return entity end

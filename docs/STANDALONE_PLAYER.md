@@ -83,6 +83,25 @@ Stop that harness, reconcile its job/receipt and cancel it explicitly before swi
 Only one standalone instance can hold the OS lease. Legacy CLI/MCP character mutations
 fail while that lease is held; observation and viewer controls remain available.
 
+## Fire and autonomous recovery
+
+With bridge 16 loaded, stop the old controller and run `play.cmd` after updating.
+Keep the same server and save. The controller checks charted fire before movement
+and periodically while working. Any health drop also triggers a retreat, including
+when the planner is busy or idle. DANGER, EVADING and CLEAR show the response.
+It cancels only a matching owned job, persists the escape walk before dispatch,
+tries other directions if pinned, checks arrival and health, then resumes the
+interrupted skill. Damage sites remain in route memory for 30 game seconds.
+Interrupted mining rechecks inventory and looks for a safe tile on the same patch.
+If the destination is still hazardous it can wait for it to clear. Paths are
+computed by Factorio and a scan cannot guarantee zero contact between samples.
+
+The automatic controller never requests pause during play. Explicit pause,
+cancel, stop and shutdown still take precedence. Recovery cannot revive a dead
+character, repair a mismatched world or make a disconnected server respond.
+An overdue model result is discarded once returned. Observation and safety
+checks continue while the single planner request drains.
+
 ## Execution model
 
 A single controller thread samples the game at a configurable 0.5-second interval,
@@ -100,7 +119,7 @@ sent to the viewer.
 One successor can be planned while an active skill finishes. It waits for verified
 completion and fresh submission checks; a failed/cancelled predecessor invalidates it.
 A dropped HTTP response, invalid tool call or truncated model output never becomes a
-game action. Repeated invalid planning decisions enter recovery. Three consecutive model errors still pause the controller.
+game action. Repeated invalid planning decisions enter recovery. Retries back off to at most 30 seconds.
 
 ## Rocket prerequisites
 
@@ -195,7 +214,7 @@ technology and monitors it without adding it to the queue again. A queue
 request goes through the research skill and is checked again before dispatch.
 When the recorded plant loses power during research, the controller can
 yield to refueling without treating the ongoing technology as a failed skill.
-Transport uncertainty still pauses the controller for reconciliation.
+Lost action replies trigger automatic receipt checks.
 
 This change requires only the Python update when bridge 16 is already loaded.
 Stop the controller with Ctrl+C, pull main and launch `play.cmd` again.
@@ -241,8 +260,10 @@ Ignored local runtime files:
 - `controller-command.json`: session-scoped control request.
 
 Intent is saved before a mutation. Receipt IDs remain stable across restart and transport
-uncertainty. A missing persisted receipt, world mismatch, backward tick or uncertain
-outcome stops for reconciliation. A same-tick save rollback is not a fully solved
+uncertainty. A world mismatch or backward tick stops execution. Missing or uncertain
+receipts get up to four live checks. Confirmed results resume the node. Unresolved
+operations and arguments stay in `uncertain` in controller state. Exact repeats
+are suppressed across restarts while unrelated work remains available. A same-tick save rollback is not a fully solved
 transaction boundary; always confirm checkpoints before server shutdown. No saves or
 receipts are deleted to hide errors. Known repeated skill failures survive restarts.
 
@@ -336,7 +357,7 @@ failures count toward idle decisions when planning without an active skill. With
 executable prerequisite, schema retry delays are capped at two seconds. The controller
 independently rechecks its proposed step before acting. Transport failures never count
 as decisions. A late response is discarded and requests never run concurrently.
-Custom goals still pause after three consecutive idle failures.
+Custom goals also retry after repeated idle failures.
 
 The parser accepts up to two JSON encoding layers and strips only known scalar
 commentary metadata. Duplicate encoded keys, extra operations, unknown fields and
@@ -390,12 +411,12 @@ succeeds; ending a path outside reach is a blocked job. Entity inspection also r
 A reach failure at the handler's precondition returns a typed `out_of_reach/not_started`
 rejection and records the same classification in the failed receipt. Only matching,
 verified classifications allow bounded repositioning and a new attempt. Generic handler
-failures or lost replies remain uncertain and pause with the original action ID. Failed
+failures or lost replies trigger reconciliation with the original action ID. Failed
 receipt IDs are retained, including across restart. Transfers cannot be blindly replayed.
 Bridge 11 also classifies known pre-action checks such as stale targets, missing materials,
 blocked placement, empty sources and locked recipes as `precondition/not_started`.
 A matching failed receipt lets the controller abandon the skill and replan. A missing
-or mismatched receipt still pauses execution. Errors after a mutation remain uncertain.
+or mismatched receipt triggers reconciliation. Errors after a mutation remain uncertain.
 Gather passes a validated mining-product/count target so mining can stop on measured
 inventory increase instead of always consuming the entire time budget. In-flight arguments
 remain frozen while inventory changes. This does not change game speed or grant items.

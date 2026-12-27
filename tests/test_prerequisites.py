@@ -245,7 +245,10 @@ class PrerequisiteTests(unittest.TestCase):
                 c=Controller(game,Path(root))
                 c.submit('craft',{'recipe':'iron-gear-wheel','count':1},'Check')
                 c.tick()
-                self.assertEqual(c.state['paused'],not confirmed)
+                self.assertFalse(c.state['paused'])
+                self.assertEqual(c.recovering(),not confirmed)
+                for _ in range(4):c.tick()
+                self.assertEqual(bool(c.state.get('uncertain')),not confirmed)
                 self.assertEqual(c.state['history'][-1]['status'],'blocked')
 
     def test_finished_steam_kit_surveys_once_across_restart_without_building(self):

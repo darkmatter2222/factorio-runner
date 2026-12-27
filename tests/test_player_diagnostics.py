@@ -80,7 +80,7 @@ class LoggingTests(unittest.TestCase):
 
 
 class RetryTests(unittest.TestCase):
-    def test_specific_feedback_backoff_and_pause_after_three_failures(self):
+    def test_specific_feedback_keeps_retrying_after_three_failures(self):
         import factorio_runner.autonomy.runtime as runtime
         now=[100.0];requests=[]
         class InvalidModel:
@@ -102,13 +102,13 @@ class RetryTests(unittest.TestCase):
             c=Controller(Game(),root,events.append)
             with patch.object(runtime,'PlannerWorker',Worker),patch.object(runtime.time,'monotonic',side_effect=lambda:now[0]),patch.object(runtime.time,'sleep',side_effect=lambda delay:now.__setitem__(0,now[0]+delay)):
                 loop(c,InvalidModel(),'Play',DEFAULTS,root,max_cycles=35)
-            self.assertTrue(c.state['paused'])
-            self.assertEqual(len(requests),3)
+            self.assertFalse(c.state['paused'])
+            self.assertGreater(len(requests),3)
             self.assertGreaterEqual(requests[1][0]-requests[0][0],2)
             self.assertGreaterEqual(requests[2][0]-requests[1][0],4)
             self.assertIn('validation_errors',requests[1][1]['last_query']['model_error'])
-            self.assertEqual([e['attempt'] for e in events if e['event']=='model_error'],[1,2,3])
-            self.assertIn('runtime/player.log',c.state['pause_reason'])
+            self.assertEqual([e['attempt'] for e in events if e['event']=='model_error'][:4],[1,2,3,4])
+            self.assertGreaterEqual(requests[3][0]-requests[2][0],8)
     def test_resume_resets_failure_budget_even_on_next_iteration(self):
         import factorio_runner.autonomy.runtime as runtime
         now=[100.0];resumed=[False];events=[]
@@ -124,6 +124,8 @@ class RetryTests(unittest.TestCase):
             c=Controller(Game(),root,events.append)
             def sleep(delay):
                 now[0]+=delay
+                if len([e for e in events if e['event']=='model_error'])==3 and not resumed[0] and not c.state['paused']:
+                    runtime.send_control('pause',root)
                 if c.state['paused'] and not resumed[0]:
                     runtime.send_control('resume',root);resumed[0]=True
             with patch.object(runtime,'PlannerWorker',Worker),patch.object(runtime.time,'monotonic',side_effect=lambda:now[0]),patch.object(runtime.time,'sleep',side_effect=sleep):

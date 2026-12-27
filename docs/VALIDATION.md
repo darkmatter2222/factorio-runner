@@ -158,7 +158,7 @@ simulated walking/mining at the reported ore coordinates. This is not the Factor
 Coverage added: unsafe corner rejection, path exhaustion outside interaction reach,
 verified reach before mining, inventory-target mining completion, typed no-effect reach
 rejection and its persistent receipt, bounded reapproach for mining/transfers without
-duplicate insertion, uncertain-outcome pause reasons, restart across a persisted known
+duplicate insertion, uncertain-outcome recovery, restart across a persisted known
 rejection, and consistent session correlation. Existing HTTP-to-planner-to-controller,
 material shortage/recovery, layout, lifecycle, RCON and receipt tests remain included.
 
@@ -211,7 +211,7 @@ adapter uses an actual local HTTP fixture server; this is not the user's Qwen en
 Lua tests execute bridge code against mocks, not the Factorio engine.
 
 New coverage includes asynchronous planning without blocking game ticks, bounded context,
-persisted jobs/receipts, missing saved receipts, uncertain-mutation pause, bounded path
+persisted jobs/receipts, missing saved receipts, uncertain-mutation isolation, bounded path
 recovery, measured gathering/crafting/production, exact transfers, startup controller
 lease inheritance, external pause/resume, health response, live-graph prerequisite
 selection, and construction checks. Layout cases cover rotated prototype ports, charting,
@@ -315,3 +315,14 @@ ready. Never weaken a failing verifier or reset a failed world to call a gate pa
   live state after a crash; recent progress can be lost since the last finished save.
 - The guard layer shares OS permissions and RCON access with the agent. It is not an
   adversarial security boundary. Do not treat a modded automation run as Steam-achievement evidence.
+
+
+## Crash-site regression
+
+Run `python tools/headless_regression.py --binary PATH_TO_FACTORIO --fire`.
+The disposable world uses seed 567108927. Only its temporary bridge copy
+creates a crash-site flame near the original route and one under the miner.
+The headless character charts the route by walking before requesting the
+coal patch. Check for a full-health detour, actual HP loss, verified escape,
+a different coal tile, exactly 12 coal and no rejected action or pause.
+The test uses normal game speed and does not require Qwen or a Steam viewer.

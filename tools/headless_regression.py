@@ -89,7 +89,7 @@ def run(binary):
                 raise SystemExit("\n".join(lines[-28:]) or "Engine failed without a result")
 
 
-def server_run(binary, factory=False):
+def server_run(binary, factory=False, fire=False):
     """Use normal controller actions and the starter kit in a second world."""
     import socket
     import time
@@ -112,7 +112,7 @@ def server_run(binary, factory=False):
             controller.tick()
             if controller.state["paused"] or time.monotonic() >= deadline:
                 raise RuntimeError(f"{name} paused or timed out")
-            time.sleep(.15)
+            time.sleep(.5 if fire and not controller.state.get("defense") else .15)
         row = controller.state["history"][-1]
         if row["status"] != "completed":
             raise RuntimeError(str(row))
@@ -128,12 +128,56 @@ def server_run(binary, factory=False):
         shutil.copytree(ROOT / "bridge/factorio-runner", root / "bridge/factorio-runner")
         cfg = initialize(root, binary=binary)
         cfg.update(game_port=port(socket.SOCK_DGRAM), rcon_port=port(socket.SOCK_STREAM))
+        if fire:
+            cfg.update(seed=567108927)
+            # Only the temporary mod copy gets this fixture. Place the vanilla
+            # crash flame on the route, then force contact during coal mining.
+            with (root/"bridge/factorio-runner/control.lua").open("a") as f:
+                f.write("""
+script.on_nth_tick(3,function()
+  local s=storage.runner
+  if not s then return end
+  local c=s.character
+  if not storage.fixture then
+    c.surface.create_entity{name="crash-site-fire-flame",position={-20.1,-2.37}}
+    storage.fixture=1
+  elseif storage.fixture==1 and s.job and s.job.kind=="mine" and s.job.status=="running" then
+    c.surface.create_entity{name="crash-site-fire-flame",position=c.position}
+    storage.fixture=2
+  end
+end)
+""")
         write_json(root / "runner.local.json", cfg)
         metadata = root / "runtime/server-process.json"
         try:
             first = start(root, controller=True)["hello"]
             client = Client(root, controller=True)
             controller = Controller(client, root)
+            if fire:
+                events=[]
+                from factorio_runner.autonomy.stream import describe
+                def capture(event):
+                    events.append(event)
+                    message=describe(event)
+                    if message:print(message,flush=True)
+                controller.emit_callback=capture
+                hp=controller.observation['character']['health']
+                # Headless spawn has less charted area than a joined viewer.
+                drive('navigate',position=dict(x=-34,y=-3))
+                drive('gather', resource='coal',position=dict(x=-52.5,y=-3.5),count=12)
+                clears=[e for e in events if e['event']=='safe_again']
+                if len(clears)<2 or clears[0]['health']!=hp or not any(
+                        e.get('reason')=='Detouring around fire' for e in events):
+                    raise RuntimeError('Did not avoid the first flame and escape the second')
+                if not any(e['event']=='danger' and e['health']<hp for e in events):
+                    raise RuntimeError('No damage observed during forced contact')
+                if (not any(e['event']=='resource_retargeted' for e in events)
+                        or any(e['event'] in ('paused','action_rejected_without_effect') for e in events)
+                        or inventory_counts(controller.observation['character']['inventory'])['coal']!=12):
+                    raise RuntimeError('Expected safe retargeting and exactly 12 coal without rejections')
+                print('PASS fire detour, damage escape and coal mining',[(e['event'],e.get('health'),e['tick'])
+                      for e in events if e['event'] in ('danger','safe_again','evading')])
+                return
             if factory:
                 drive("navigate", position=dict(x=-20,y=25))
                 time.sleep(2.2)
@@ -228,7 +272,10 @@ if __name__ == "__main__":
     parser.add_argument("--binary", required=True)
     parser.add_argument("--server", action="store_true", help="Also test RCON gameplay and restart")
     parser.add_argument("--factory", action="store_true", help="Check autonomous installation and production on a fresh server")
+    parser.add_argument("--fire", action="store_true", help="Check fire avoidance and forced contact in a temporary world")
     args = parser.parse_args()
+    if args.fire:
+        server_run(args.binary, fire=True)
     run(args.binary)
     if args.server:
         server_run(args.binary)

@@ -114,7 +114,9 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             controller.event('trigger_craft_warning' if warning else 'trigger_probe_recovered',error=warning)
             last_trigger_warning=warning
         active=controller.state['active']
-        if controller.state['paused']:
+        recovering=controller.recovering()
+        if recovering and worker.busy:overdue=True
+        if controller.state['paused'] or recovering:
             proposal=None;task=None;idle_decisions=0
         ready=worker.poll()
         if ready:
@@ -128,7 +130,6 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 # can still be recomputed independently under the rocket goal.
                 if assist and not active and not token.get('active') and error.get('validation_errors'):
                     idle_decisions+=1
-                pause=model_errors>=3 and not assist and not active and not token.get('active')
                 delay=min(30,2**min(model_errors,5))
                 if assist and task and task.get('step') and error.get('validation_errors'):
                     # Never execute the malformed call. Recompute a bounded
@@ -137,8 +138,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     delay=0
                 retry_at=time.monotonic()+delay
                 controller.event('model_error',attempt=model_errors,error=error,
-                                 retry_seconds=None if pause else delay,diagnostic_file='runtime/last-model-error.json')
-                if pause:controller.pause('Three model failures. Read runtime/player.log and last-model-error.json, correct the reported issue, then run python runner.py control resume')
+                                 retry_seconds=delay,diagnostic_file='runtime/last-model-error.json')
             else:
                 model_errors=0
                 if not active and not token.get('active'):
@@ -216,7 +216,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     controller.event('planning_retry',reason='Repeated skill submission rejection',retry_seconds=delay,
                         next='Replan from live prerequisites; rejected plans are not executed')
         active=controller.state['active']
-        if not controller.state['paused'] and not worker.busy and not proposal and time.monotonic()>=retry_at:
+        if not recovering and not controller.state['paused'] and not worker.busy and not proposal and time.monotonic()>=retry_at:
             if assist and not active and (task is None or time.monotonic()>=refresh_at):
                 refresh_at=time.monotonic()+15
                 try:
@@ -295,10 +295,9 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             if not overdue:
                 overdue=True
                 controller.event('model_timeout',reason='Late decision will be discarded. No parallel requests.')
-            if not active and not assist:controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
         if time.monotonic()-last_status>=10:
             active=controller.state['active'];char=controller.observation['character']
-            controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'waiting_for_credit' if task and task.get('waiting_for_credit') else 'retry_wait' if time.monotonic()<retry_at else 'idle',
+            controller.event('status',mode='paused' if controller.state['paused'] else 'recovering' if recovering else 'executing' if active else 'planning' if worker.busy else 'waiting_for_credit' if task and task.get('waiting_for_credit') else 'retry_wait' if time.monotonic()<retry_at else 'idle',
                 research=controller.observation.get('research'),research_progress=controller.observation.get('research_progress'),
                 skill=active['name'] if active else None,node=active['index'] if active else None,
                 total_nodes=len(active['nodes']) if active else None,position=char.get('position'),
@@ -306,7 +305,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             last_status=time.monotonic()
         was_paused=controller.state['paused']
         if max_cycles and cycles>=max_cycles:break
-        delay=max(0,settings['tick_seconds']-(time.monotonic()-began))
+        delay=max(0,(min(.15,settings['tick_seconds']) if controller.state.get('defense') else settings['tick_seconds'])-(time.monotonic()-began))
         if stop_event:stop_event.wait(delay)
         else:time.sleep(delay)
     return {'status':'stopped','world_id':controller.state['world_id']}

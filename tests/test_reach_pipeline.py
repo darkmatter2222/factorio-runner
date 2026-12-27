@@ -128,7 +128,7 @@ class RejectionRecoveryTests(unittest.TestCase):
             self.assertEqual(game.receipts[failed[0]]['status'],'failed')
             mine_ids=[i for op,_,i in game.calls if op=='mine'];self.assertNotIn(failed[0],mine_ids)
             self.assertTrue(any(e['event']=='interaction_recovery' for e in events))
-    def test_unverified_rejection_stays_paused_with_actionable_reason(self):
+    def test_unverified_rejection_is_quarantined(self):
         for typed in (False,True):
             game=Game();original=game.request
             def request(op,args=None,identity=None):
@@ -138,7 +138,11 @@ class RejectionRecoveryTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as root:
                 c=Controller(game,root);c.submit('gather',{'resource':'iron-ore','position':{'x':1,'y':0},'count':2},'Gather')
                 c.tick();c.tick()
-                self.assertTrue(c.state['paused']);self.assertIn('inspect action',c.state['pause_reason'])
+                self.assertTrue(c.recovering())
+                for _ in range(4):c.tick()
+                self.assertFalse(c.state['paused'])
+                self.assertEqual(len(c.state['uncertain']),1)
+                self.assertEqual(c.state['history'][-1]['status'],'blocked')
     def test_false_arrival_does_not_advance_to_mining(self):
         game=Game();original=game.request
         def request(op,args=None,identity=None):

@@ -9,7 +9,8 @@ import time
 import uuid
 from pathlib import Path
 from ..config import write_json
-from ..rcon import BridgeRejected
+from . import defense
+from ..rcon import BridgeRejected, RconError
 from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
 from .factory import ASSEMBLER, DRILL, POLE, AUTOMATED, RED, GREEN, batch_inputs, registration, verify_cell
@@ -29,6 +30,7 @@ class Controller:
         self.emit_callback=emit or (lambda event:None)
         self.craft_options={}
         hello=client.request('hello')
+        self.fire_scan='scan' in hello.get('capabilities',[])
         self.state=json.loads(self.path.read_text()) if self.path.exists() else {'world_id':hello['world_id'],'min_tick':hello['tick'],
             'paused':False,'active':None,'history':[],'notes':{},'entities':{},'connections':[],'events':[],'revision':0}
         if self.state['world_id']!=hello['world_id']:raise RuntimeError('Controller belongs to another world; preserve state and reconcile')
@@ -38,7 +40,7 @@ class Controller:
             receipt=client.request('action_status',{'id':pending['id']})
             known_rejection=(pending['receipt'].get('reach_rejected') and receipt.get('status')=='failed' and
                              receipt.get('error_code')=='out_of_reach' and receipt.get('outcome')=='not_started')
-            if receipt.get('status')!='done' and not known_rejection:raise RuntimeError('Persisted pending receipt is missing or uncertain in the live save; reconcile before resuming')
+            if receipt.get('status')!='done' and not known_rejection:pending['checking']=True
         if run_id:self.state['run_id']=run_id
         self.observation=client.request('observe');self.state['min_tick']=self.observation['tick'];self.save()
         self._recover_short_smelt()
@@ -124,6 +126,7 @@ class Controller:
             'recent_events':self.state['events'][-6:],'recent_tasks':self.state['history'][-5:]}
     def submit(self,name,args,objective,*,prerequisite=None):
         if self.state['paused']:raise RuntimeError('Controller paused')
+        if self.recovering():raise RuntimeError('Controller recovering')
         if self.state['active']:raise RuntimeError('One active skill only')
         job=self.client.request('job')
         if job.get('status')=='running':raise RuntimeError('Unowned character job running; stop previous harness and reconcile')
@@ -283,6 +286,12 @@ class Controller:
     def _perform(self,operation,args):
         a=self.state['active'];p=a.get('pending')
         if not p:
+            if a['name']=='work_order' and operation in ('walk','approach','mine'):
+                target=args.get('position') or self.client.request('entity',{'unit_number':args['unit_number']})['position']
+                if defense.divert(self,target):return None
+            for prior in self.state.get('uncertain',{}).values():
+                if prior['operation']==operation and prior['arguments']==args:
+                    raise ValueError('Unverified earlier action '+prior['id']+' prevents duplicate execution')
             a['sequence']+=1;p={'id':a['id']+'-'+str(a['sequence']),'operation':operation,'arguments':args};a['pending']=p;self.save()
         elif p['operation']!=operation or p['arguments']!=args:raise RuntimeError('Pending action differs from persisted intent')
         if 'receipt' not in p:
@@ -333,6 +342,7 @@ class Controller:
             if attempt:
                 offset=(6 if attempt==1 else -6);wp['x']+=-(target['y']-here['y'])/max(distance,.01)*offset;wp['y']+=(target['x']-here['x'])/max(distance,.01)*offset
             ns['waypoint']=wp
+        if not self.state['active'].get('pending') and defense.divert(self,ns['waypoint']):return False
         result=self._perform('walk',{'position':ns['waypoint'],'max_ticks':1800})
         if result is None:return False
         ns.pop('waypoint');ns['segments']=ns.get('segments',0)+1
@@ -360,6 +370,7 @@ class Controller:
             if self._navigate(ns['travel'],ns['travel_state']):ns.pop('travel');ns.pop('travel_state')
             return False
         args={**self.resolve(node['entity']),'attempt':ns.get('attempt',0),'max_ticks':1800}
+        if not pending and defense.divert(self,at):return False
         result=self._perform('approach',args)
         if result is None:return False
         if result.get('job_failure'):
@@ -585,6 +596,18 @@ class Controller:
 
     def finish(self,status,reason=None,evidence=None):
         a=self.state['active']
+        if status=='blocked' and a.get('pending'):
+            try:
+                job=self.client.request('job')
+                if job.get('action_id')==a['pending']['id']:
+                    defense.cancel(self,a['pending'],job)
+            except Exception as exc:
+                if not a.get('cleanup'):self.event('reconciling',reason=str(exc))
+                a['cleanup']=reason or 'Interrupted skill'
+                self.save()
+                return
+            a.pop('cleanup',None)
+        self.state.pop('hot_target',None)
         task=a.get('prerequisite',{})
         delta=changes(a['baseline'],self.observation).get('inventory_delta',{}) if status=='completed' else {}
         if status=='completed' and task:
@@ -624,13 +647,6 @@ class Controller:
             self.event('steam_installation',**plant)
         if status=='completed' and a['name']=='research':
             self.state.get('failures',{}).pop(a['signature'],None)
-        if status=='blocked' and a.get('pending'):
-            try:
-                job=self.client.request('job')
-                if job.get('status')=='running' and job.get('action_id')==a['pending']['id']:
-                    self.client.request('cancel',{},'controller-block-'+uuid.uuid4().hex)
-            except Exception:
-                self.state['paused']=True;self.state['pause_reason']='Could not reconcile or cancel the owned job after a blocked skill'
         if status=='blocked':
             failures=self.state.setdefault('failures',{});key=a.get('signature',a['id']);failures[key]=failures.get(key,0)+1
             while len(failures)>64:failures.pop(next(iter(failures)))
@@ -645,15 +661,48 @@ class Controller:
         else:
             self.public(status+': '+a['name'],blocker=reason or status)
         self.save()
+    def recovering(self):
+        a=self.state.get('active') or {}
+        return bool(self.state.get('defense') or self.state.get('connection_retry') or
+                    a.get('cleanup') or a.get('pending',{}).get('checking'))
+
+    def reconcile(self,a):
+        p=a['pending']
+        evidence=self.client.request('action_status',{'id':p['id']})
+        if evidence.get('status')=='done' and isinstance(evidence.get('result'),dict):
+            p['receipt']=evidence['result']
+            self.record_entities(p['receipt'])
+            p.pop('checking')
+            self.event('receipt_recovered',action_id=p['id'])
+            self.save()
+            return
+        p['checks']=p.get('checks',0)+1
+        if evidence.get('status')!='failed' and p['checks']<4:return
+        if evidence.get('outcome')!='not_started' or evidence.get('status')!='failed':
+            # Preserve uncertain effects across restarts. Allow unrelated work.
+            self.state.setdefault('uncertain',{})[p['id']]=dict(p)
+        self.finish('blocked',evidence.get('error') or 'No authoritative receipt for '+p['id'])
+
     def tick(self):
+        try:
+            self._tick()
+        except (OSError,RconError) as exc:
+            if isinstance(exc,BridgeRejected):raise
+            if not self.state.get('connection_retry'):self.event('reconciling',reason=str(exc))
+            self.state['connection_retry']=True
+        else:
+            self.state.pop('connection_retry',None)
+        self.save()
+
+    def _tick(self):
         old=self.observation;self.observation=self.client.request('observe')
         if self.observation['tick']<self.state['min_tick']:raise RuntimeError('World tick rolled back during execution')
         self.state['min_tick']=self.observation['tick'];delta=changes(old,self.observation)
-        # Position/production update the live snapshot; milestone events drive planning.
-        if delta.get('health',old['character'].get('health',250))<old['character'].get('health',250):
-            self.pause('Character damaged; inspect before resuming');return
-        if self.state['paused'] or not self.state['active']:self.save();return
+        if self.state['paused'] or defense.protect(self,old):return
         a=self.state['active']
+        if not a:return
+        if a.get('cleanup'):return self.finish('blocked',a['cleanup'])
+        if a.get('pending',{}).get('checking'):return self.reconcile(a)
         try:
             research = a['name']=='research'
             if (not research and any(k!='production_delta' for k in delta)) or (
@@ -769,19 +818,20 @@ class Controller:
                 a['index']+=1;a['node_state']={};a['progress_tick']=self.observation['tick'];self.event('node_completed',id=a['id'],index=a['index'],total=len(a['nodes']))
             self.save()
         except Exception as exc:
-            # Preserve unknown receipt outcome and stop this plan; never silently retry a mutation.
             if a.get('pending') and 'receipt' not in a['pending']:
-                self.state['paused']=True
-                reason=('Bridge rejected a handler; effects are not certified absent' if isinstance(exc,BridgeRejected) else 'Action outcome uncertain after missing receipt')
-                self.state['pause_reason']=reason+'; inspect action '+a['pending']['id']+' before resuming'
-                self.event('paused',reason=self.state['pause_reason'])
+                a['pending']['checking']=True
+                self.event('reconciling',action_id=a['pending']['id'],reason=str(exc))
+                return
             self.finish('blocked',str(exc)[:1000])
     def pause(self,reason='User paused'):
-        self.state['paused']=True;self.state['pause_reason']=reason;a=self.state['active'];job=self.client.request('job')
-        if a and a.get('pending') and job.get('status')=='running' and job.get('action_id')==a['pending']['id']:
-            self.client.request('cancel',{},'controller-cancel-'+uuid.uuid4().hex)
-            a.pop('pending',None)
-            # Resume navigation/mining from measured state with a new ID; old receipts remain.
+        self.state['paused']=True;self.state['pause_reason']=reason
+        a=self.state['active'] or {}
+        job=self.client.request('job')
+        for record in (self.state.get('defense'),a.get('pending')):
+            if record and record.get('id') and job.get('action_id')==record['id'] and job.get('status')=='running':
+                defense.cancel(self,record,job)
+                if record is a.get('pending'):a.pop('pending')
+                else:self.state.pop('defense')
         self.event('paused',reason=reason);self.save()
     def resume(self):
         self.state['paused']=False;self.state.pop('pause_reason',None);self.event('resumed');self.save()

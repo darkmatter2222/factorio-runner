@@ -105,22 +105,120 @@ class ControllerTests(unittest.TestCase):
         identity=self.c.state['active']['pending']['id'];self.c=Controller(self.game,self.root)
         row=self.drive();self.assertEqual(row['status'],'completed')
         self.assertEqual([c[2] for c in self.game.calls if c[0]=='walk'],[identity])
-    def test_uncertain_mutation_is_blocked_not_reissued(self):
+    def test_lost_reply_reconciles_without_reissuing(self):
         original=self.game.request
         def request(op,args=None,identity=None):
             result=original(op,args,identity)
             if op=='craft':raise TimeoutError('Reply lost after commit')
             return result
         self.game.request=request;self.c.submit('craft',{'recipe':'gear','count':1},'Craft');row=self.drive()
-        self.assertEqual(row['status'],'blocked');self.assertTrue(self.c.state['paused']);self.assertEqual(len([c for c in self.game.calls if c[0]=='craft']),1)
-        saved=json.loads((self.root/'runtime/skills'/ (row['id']+'.json')).read_text());self.assertIn('pending',saved)
+        self.assertEqual(row['status'],'completed');self.assertFalse(self.c.state['paused']);self.assertEqual(len([c for c in self.game.calls if c[0]=='craft']),1)
+        saved=json.loads((self.root/'runtime/skills'/ (row['id']+'.json')).read_text());self.assertNotIn('pending',saved)
     def test_pause_cancels_owned_job_and_resumes_intent(self):
         self.c.submit('navigate',{'position':{'x':60,'y':0}},'Move');self.c.tick();self.c.pause()
         self.assertEqual(self.game.job['status'],'cancelled');self.assertTrue(self.c.state['active'])
         self.c.resume();self.assertEqual(self.drive()['status'],'completed')
-    def test_health_drop_pauses_without_waiting_for_model(self):
+    def test_health_drop_escapes_without_waiting_for_model(self):
         self.c.submit('navigate',{'position':{'x':60,'y':0}},'Move');self.c.tick();self.game.health=200;self.c.tick()
-        self.assertTrue(self.c.state['paused']);self.assertEqual(self.game.job['status'],'cancelled')
+        self.assertFalse(self.c.state['paused'])
+        self.assertEqual(self.game.job['action_id'],self.c.state['defense']['id'])
+        self.game.health=199
+        self.c.tick()
+        self.assertEqual(sum(op=='cancel' for op,*_ in self.game.calls),1)
+        self.assertEqual(self.drive()['status'],'completed')
+        self.assertEqual(self.game.position,dict(x=60,y=0))
+
+    def test_idle_fire_escape_restart_and_manual_pause(self):
+        self.game.health=220
+        self.c.tick()
+        escape=self.c.state['defense']['id']
+        self.c=Controller(self.game,self.root)
+        self.c.tick()
+        self.assertNotIn('defense',self.c.state)
+        self.assertEqual(sum(identity==escape for _,_,identity in self.game.calls),1)
+        self.c.pause()
+        self.game.health=200
+        self.c.tick()
+        self.assertTrue(self.c.state['paused'])
+        self.assertNotIn('defense',self.c.state)
+
+    def test_foreign_job_is_never_cancelled(self):
+        self.game.job=dict(status='running',action_id='foreign',kind='walk',remaining=4,target=self.game.position)
+        self.game.health=210
+        self.c.tick()
+        self.assertTrue(self.c.recovering())
+        self.assertFalse(any(op in ('walk','cancel') for op,*_ in self.game.calls))
+
+    def test_cancel_failure_retries_same_id(self):
+        self.c.submit('navigate',{'position':{'x':60,'y':0}},'Move')
+        self.c.tick()
+        self.game.job['remaining']=6
+        original=self.game.request
+        ids=[]
+        def request(op,args=None,identity=None):
+            if op=='cancel':
+                ids.append(identity)
+                if len(ids)==1:raise TimeoutError()
+            return original(op,args,identity)
+        self.game.request=request
+        self.game.health=200
+        self.c.tick()
+        self.c.tick()
+        self.assertEqual(len(ids),2)
+        self.assertEqual(ids[0],ids[1])
+        self.assertEqual(self.drive()['status'],'completed')
+
+    def test_danger_on_first_observation_detours_before_walk(self):
+        self.c.fire_scan=True
+        original=self.game.request
+        def request(op,args=None,identity=None):
+            if op=='scan':return dict(entities=[dict(position=dict(x=18,y=0))])
+            return original(op,args,identity)
+        self.game.request=request
+        self.c.submit('navigate',{'position':{'x':40,'y':0}},'Move')
+        self.c.tick()
+        self.assertNotEqual(self.game.job['target']['y'],0)
+        self.assertEqual(self.drive()['status'],'completed')
+        self.assertEqual(self.game.position,dict(x=40,y=0))
+
+    def test_observation_timeout_recovers_without_stale_submission(self):
+        original=self.game.request
+        self.game.request=Mock(side_effect=TimeoutError('Read timed out'))
+        self.c.tick()
+        self.assertTrue(self.c.recovering())
+        self.game.request=original
+        with self.assertRaisesRegex(RuntimeError,'recovering'):
+            self.c.submit('navigate',{'position':dict(x=10,y=0)},'Move')
+        self.c.tick()
+        self.assertFalse(self.c.recovering())
+        self.assertFalse(self.c.state['paused'])
+
+    def test_quarantined_action_does_not_block_unrelated_work(self):
+        original=self.game.request
+        attempts=[]
+        def request(op,args=None,identity=None):
+            if op=='craft':
+                attempts.append(identity)
+                raise TimeoutError('No receipt')
+            return original(op,args,identity)
+        self.game.request=request
+        for _ in range(2):
+            self.c.submit('craft',dict(recipe='gear',count=1),'Craft')
+            self.assertEqual(self.drive()['status'],'blocked')
+        self.assertEqual(len(attempts),1)
+        self.c.submit('navigate',{'position':dict(x=12,y=0)},'Move')
+        self.assertEqual(self.drive()['status'],'completed')
+
+    def test_escape_reroutes_a_blocked_path(self):
+        self.game.health=230
+        self.game.fail_path=1
+        self.c.tick()
+        first=self.game.job['target']
+        for _ in range(5):self.c.tick()
+        self.assertNotEqual(first,self.game.job['target'])
+        self.assertFalse(self.c.recovering())
+        self.assertFalse(self.c.state['paused'])
+
     def test_world_and_rollback_mismatch_rejected(self):
         self.game.world='different'
         with self.assertRaisesRegex(RuntimeError,'another world'):Controller(self.game,self.root)
@@ -190,10 +288,14 @@ class ControllerTests(unittest.TestCase):
     def test_pause_cannot_cancel_someone_elses_running_job(self):
         self.game.job={'status':'running','action_id':'external','kind':'mine','remaining':10,'target':{'x':0,'y':0}}
         self.c.pause();self.assertEqual(self.game.job['status'],'running')
-    def test_persisted_receipt_missing_from_save_refuses_resume(self):
+    def test_persisted_missing_receipt_isolated_after_restart(self):
         self.c.submit('navigate',{'position':{'x':20,'y':0}},'Move');self.c.tick()
         self.game.receipts.clear()
-        with self.assertRaisesRegex(RuntimeError,'missing or uncertain'):Controller(self.game,self.root)
+        self.c=Controller(self.game,self.root)
+        self.assertTrue(self.c.recovering())
+        self.assertEqual(self.drive()['status'],'blocked')
+        self.assertEqual(len(self.c.state['uncertain']),1)
+        self.assertFalse(self.c.state['paused'])
     def test_power_requires_working_load_and_sustained_evidence(self):
         generator={'status_name':'working','electric_network_id':9,'fluids':[{'fluid':{'name':'steam','amount':100}}]}
         consumer={'status_name':'no_power','electric_network_id':9,'energy':0}

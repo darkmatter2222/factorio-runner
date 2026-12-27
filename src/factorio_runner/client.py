@@ -50,6 +50,10 @@ class Client:
             except (OSError, ValueError, RuntimeError) as exc:
                 result['harness']={'warning':'Progress monitor unavailable: '+str(exc)}
         if operation=='observe' and self.controller:return result
+        # Safety polling runs even while idle. Log changes to nearby fire only.
+        if self.controller and operation=='scan' and (args or {}).get('type')=='fire':
+            if self.__dict__.get('_fire_entities')==result.get('entities'):return result
+            self._fire_entities=result.get('entities')
         # Keep the first full catalog and changes. Every request still reaches
         # Factorio. Never deduplicate a mutation, receipt or targeted lookup.
         if self.controller and operation in ('technology','recipes') and not args:

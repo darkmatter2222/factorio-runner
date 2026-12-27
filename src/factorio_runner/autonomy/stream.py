@@ -127,6 +127,16 @@ def describe(e):
         return GOOD, 'POWER', 'Lab running on steam power'
     if kind == 'steam_preflight_passed':
         return GOOD, 'LAYOUT', 'Steam plant placement checks passed'
+    if kind == 'danger':
+        return BAD, 'DANGER', f"{e['reason']}  /  HP {e['health']:.1f}"
+    if kind == 'evading':
+        return BUSY, 'EVADING', f"Heading to X {e['position']['x']:.1f}  Y {e['position']['y']:.1f}"
+    if kind == 'safe_again':
+        return GOOD, 'CLEAR', f"Resuming work  /  HP {e['health']:.1f}"
+    if kind == 'reconciling':
+        return BUSY, 'RECONCILING', e['reason']
+    if kind == 'receipt_recovered':
+        return GOOD, 'VERIFIED', 'Recovered action receipt'
     if kind == 'paused' and e.get('reason') == 'Controller exiting':
         return BUSY, 'STOPPING', 'Controller exiting'
     if kind == 'paused' or kind == 'status' and e.get('mode') == 'paused':
