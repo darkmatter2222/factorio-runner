@@ -68,41 +68,107 @@ def find_installation(c, stock, failed):
     return None
 
 
-def science_handoff(c, science, stock, failed):
-    """Use the live inventory of the newly installed lab for the first science."""
-    plant = c.state.get('steam_plant')
-    if not plant or not plant.get('lab') or not plant.get('generator') or not science:
+def live_part(c, key, name):
+    """Resolve a recorded installation member by identity, never by proximity."""
+    unit = (c.state.get('steam_plant') or {}).get(key)
+    if not unit:
         return None
-    unit = plant['lab']
     try:
-        lab = c.client.request('entity', {'unit_number':unit})
+        part = c.client.request('entity', {'unit_number':unit})
     except BridgeRejected:
         return None
-    if (lab.get('unit_number') != unit or lab.get('name') != 'lab' or lab.get('force') != 'player'
-            or lab.get('energy',0)<=0 or lab.get('electric_network_id') is None):
+    if part.get('unit_number') == unit and part.get('name') == name and part.get('force') == 'player':
+        return part
+    return None
+
+
+def contents(part, name):
+    return next((inventory_counts(v['items']) for v in part.get('inventories', [])
+                 if v['name'] == name), None)
+
+
+def powered(lab):
+    return bool(lab and lab.get('electric_network_id') is not None and lab.get('energy', 0) > 0
+                and lab.get('status_name') not in ('no_power','not_connected_to_electric_network'))
+
+
+def service_power(c, stock, failed, gather):
+    """A verified plant can run dry. Check fuel even while steam is buffered."""
+    plant = c.state.get('steam_plant') or {}
+    if not all(plant.get(k) for k in ('lab','boiler','generator')):
         return None
-    buffer = next((inventory_counts(v['items']) for v in lab.get('inventories',[]) if v['name']=='lab_input'), None)
+    boiler = live_part(c, 'boiler', 'boiler')
+    if not boiler:
+        return None
+    fuel = contents(boiler, 'fuel')
+    if fuel is None or any(fuel.values()):
+        return None
+    if boiler.get('status_name') != 'no_fuel':
+        lab = live_part(c, 'lab', 'lab')
+        if not lab or powered(lab) or lab.get('electric_network_id') is None:
+            return None
+    if stock['coal']:
+        step = {'name':'supply','arguments':{'unit_number':plant['boiler'],'inventory':'fuel',
+                                             'item':'coal','count':min(12,stock['coal'])}}
+    else:
+        step = gather(c, 'coal', 12)
+    if not step or failed(c, step):
+        return {'target':'boiler fuel', 'mode':'power diagnosis',
+                'reason':'No usable coal route for the recorded boiler. Inspect coal and access.'}
+    return {'target':'boiler fuel','mode':'power recovery','automatic':True,
+            'boiler':plant['boiler'],'lab':plant['lab'],'step':step}
+
+
+def research_ready(c, tech):
+    """Require a real powered lab with each required input before queuing."""
+    if not (c.state.get('steam_plant') or {}).get('lab') or not tech.get('ingredients'):
+        return
+    lab = live_part(c, 'lab', 'lab')
+    if not powered(lab):
+        raise ValueError('Lab is unpowered or unavailable. Check the recorded boiler and network first.')
+    boiler = live_part(c, 'boiler', 'boiler')
+    if boiler and boiler.get('status_name')=='no_fuel' and not contents(boiler, 'fuel'):
+        raise ValueError('Refuel the recorded boiler before starting research.')
+    buffer = contents(lab, 'lab_input')
+    if buffer is None or any(buffer[p['name']] < p['amount'] for p in tech['ingredients']):
+        raise ValueError('Supply the required science packs to the powered lab first.')
+
+
+def science_handoff(c, science, stock, failed, material_step, recipes):
+    """Service the active research first. Bound each delivery to one small batch."""
+    if not science or not (c.state.get('steam_plant') or {}).get('lab'):
+        return None
+    lab = live_part(c, 'lab', 'lab')
+    if not powered(lab):
+        return {'mode':'power diagnosis','reason':'Check lab power, boiler water, steam, fuel and the pole connection before research.'}
+    buffer = contents(lab, 'lab_input')
     if buffer is None:
-        return None
+        return {'mode':'lab diagnosis','reason':'Recorded lab has no readable science input.'}
     current = c.observation.get('research')
     for tech in sorted(science,key=lambda t:t.get('count') or 0):
         if current and current!=tech['name']:
             continue
+        progress = c.observation.get('research_progress',0) if current else 0
+        remaining = max(1, math.ceil(tech['count']*(1-progress)-1e-8))
         packs = tech['ingredients']
-        if len(packs)!=1 or packs[0]['name']!='automation-science-pack':
-            continue
-        pack = packs[0]['name']
-        required = tech['count'] * packs[0]['amount']
-        if required > 100:
-            continue
-        needed = required-buffer[pack]
-        if needed>0 and stock[pack]:
-            step={'name':'supply','arguments':{'unit_number':unit,'inventory':'lab_input','item':pack,
-                                               'count':min(stock[pack],needed,10)}}
-        elif not current and needed<=0:
+        needed = {p['name']:min(20,remaining*p['amount'])-buffer[p['name']] for p in packs}
+        for name, deficit in needed.items():
+            if deficit > 0 and stock[name]:
+                step={'name':'supply','arguments':{'unit_number':lab['unit_number'],'inventory':'lab_input',
+                                                   'item':name,'count':min(stock[name],deficit,10)}}
+                if not failed(c,step):
+                    return {'mode':'lab science','target':tech['name'],'step':step,'reserve_inputs':True}
+        if all(n<=0 for n in needed.values()):
             step={'name':'research','arguments':{'technology':tech['name']}}
-        else:
-            continue
-        if not failed(c,step):
-            return {'mode':'lab science','target':tech['name'],'step':step}
+            if current or not failed(c,step):
+                return {'mode':'lab science','target':tech['name'],'step':step,
+                        'automatic':bool(current),'reserve_inputs':True}
+        for name, deficit in needed.items():
+            if deficit <= 0:
+                continue
+            step = material_step(c, recipes, stock, name, min(10, deficit))
+            if step and not failed(c,step):
+                return {'mode':'science','target':name,'technology':tech['name'],'step':step}
+        if current:
+            return {'mode':'lab diagnosis','reason':'Inspect missing inputs for active research '+current}
     return None

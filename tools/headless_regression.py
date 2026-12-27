@@ -6,11 +6,35 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from factorio_runner.autonomy.steam import template
+from factorio_runner.autonomy.prerequisites import next_step
 from factorio_runner.lifecycle import prepare, base_command
+
+
+def verify_recovery(snapshot):
+    """Replay the real depleted plant observation into the Python planner."""
+    parts = {snapshot[k]["unit_number"]:snapshot[k] for k in ("lab", "boiler")}
+
+    def read(op, args=None):
+        if op != "entity":
+            raise RuntimeError(f"Expected a fuel check before {op}")
+        return parts[args["unit_number"]]
+
+    plant = dict(status="verified", lab=snapshot["lab"]["unit_number"],
+                 boiler=snapshot["boiler"]["unit_number"], generator=snapshot["generator"])
+    controller = SimpleNamespace(client=SimpleNamespace(request=read),
+                                 observation=dict(character=dict(inventory=dict(coal=snapshot["coal"]))),
+                                 state=dict(steam_plant=plant))
+    plan = next_step(controller)
+    expected = dict(name="supply", arguments=dict(unit_number=plant["boiler"], inventory="fuel",
+                                                  item="coal", count=snapshot["coal"]))
+    if plan.get("step") != expected or not plan.get("automatic"):
+        raise RuntimeError(f"Unexpected outage plan {plan}")
+    print("PASS Python planner selected the tested boiler transfer from real outage telemetry")
 
 
 def run(binary):
@@ -45,10 +69,14 @@ def run(binary):
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, errors="replace", stdin=subprocess.DEVNULL)
             lines = result.stdout.splitlines()
+            recovered = False
             for line in lines:
+                if "RUNNER_OUTAGE " in line:
+                    verify_recovery(json.loads(line.split("RUNNER_OUTAGE ", 1)[1]))
+                    recovered = True
                 if "RUNNER_TEST " in line:
                     print(line.split("RUNNER_TEST ", 1)[1])
-            if result.returncode or (args[0] == "--benchmark" and "RUNNER_TEST PASS" not in result.stdout):
+            if result.returncode or (args[0] == "--benchmark" and (not recovered or "RUNNER_TEST PASS" not in result.stdout)):
                 raise SystemExit("\n".join(lines[-28:]) or "Engine failed without a result")
 
 
@@ -59,7 +87,6 @@ def server_run(binary):
     from factorio_runner.config import initialize, write_json
     from factorio_runner.client import Client
     from factorio_runner.autonomy.controller import Controller
-    from factorio_runner.autonomy.prerequisites import next_step
     from factorio_runner.factory_plan import inventory_counts
     from factorio_runner.lifecycle import start
     from factorio_runner.restart import restart, owned_process, terminate_owned

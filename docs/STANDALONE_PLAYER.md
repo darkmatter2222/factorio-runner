@@ -151,8 +151,7 @@ on completion, queue failure, unfollow, disconnect, death or a 1,800-tick
 deadline. Existing groups keep their original rules. Admin viewers are
 ineligible for this method.
 
-Look for `method=locked_player` in the detailed log. This path still needs
-a real connected Steam test. Only a positive technology read counts.
+Look for `method=locked_player` in the detailed log. A connected Steam run confirmed lab credit and completed Automation. Only a positive technology read counts.
 If the plant is awaiting load and missing credit is the only remaining gate,
 the controller reserves the first science batch and reports `SCIENCE HELD`
 once it has no supported next step. It checks the live frontier every 15
@@ -179,10 +178,28 @@ A previously surveyed pump position is never a reservation.
 `STEAM INSTALLATION` preserves unit numbers, including any partial build.
 The controller suppresses duplicate automatic builds. An idle lab with measured
 energy, matching network and steam for 120 ticks is recorded as `awaiting_load`,
-without claiming a successful power check. When available, the controller delivers
-automation science in batches and queues a ready single-pack technology once
-the lab holds enough packs. `STEAM LOAD VERIFIED` requires sustained working
-engine and lab evidence during research. Recheck existing equipment if blocked.
+without claiming a successful power check. `STEAM LOAD VERIFIED` requires
+sustained working engine and lab evidence during research.
+
+### Research and power recovery on bridge 16
+
+An installation can run dry after verification. The rocket controller checks
+the recorded boiler before preparing more science. With an empty fuel slot and
+a confirmed fuel shortage, it delivers up to 12 coal or gathers from a known
+patch first. A fueled boiler and an unpowered lab need a network, water or
+steam check. The controller leaves those diagnostics to the planner.
+
+The controller uses live research progress, carried packs and the lab buffer
+to choose small deliveries for each ingredient. It prioritizes the current
+technology and monitors it without adding it to the queue again. A queue
+request goes through the research skill and is checked again before dispatch.
+When the recorded plant loses power during research, the controller can
+yield to refueling without treating the ongoing technology as a failed skill.
+Transport uncertainty still pauses the controller for reconciliation.
+
+This change requires only the Python update when bridge 16 is already loaded.
+Stop the controller with Ctrl+C, pull main and launch `play.cmd` again.
+Keep the existing viewer, world, controller state and saves.
 
 ## Executable skills
 

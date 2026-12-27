@@ -13,6 +13,7 @@ from ..rcon import BridgeRejected
 from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
 from .skills import compile_skill,position
+from .steam import live_part, powered, research_ready
 from .knowledge import read_playbook,technology_frontier,BOOKS
 from .preflight import ORES, check_transfer, craft_cost, inspection_args, ore_target
 from .layout import validate_layout,electric_route
@@ -122,7 +123,8 @@ class Controller:
         job=self.client.request('job')
         if job.get('status')=='running':raise RuntimeError('Unowned character job running; stop previous harness and reconcile')
         signature=hashlib.sha256(json.dumps([name,args],sort_keys=True).encode()).hexdigest()
-        if self.state.get('failures',{}).get(signature,0)>=2:raise ValueError('This skill already failed twice unchanged; inspect and correct the plan')
+        watching = name=='research' and self.observation.get('research')==args.get('technology') and bool(args.get('technology'))
+        if not watching and self.state.get('failures',{}).get(signature,0)>=2:raise ValueError('This skill already failed twice unchanged; inspect and correct the plan')
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
         reserved={}
@@ -134,6 +136,8 @@ class Controller:
             self._refresh_ore(plan,plan['nodes'][1],args['count'])
         if name=='work_order':
             for action in args['actions']:
+                if action['operation']=='research':
+                    raise ValueError('Use the research skill so lab inputs and current research are checked')
                 if action['operation']!='craft':continue
                 craft=action['arguments']
                 if 'trigger_technology' in craft or any(t['recipe']==craft.get('recipe') and t.get('credited') is not True
@@ -156,6 +160,14 @@ class Controller:
                 raise ValueError('Trigger cannot be queued. Perform the live prerequisite: '+json.dumps(tech.get('trigger')))
             if tech.get('researched') or tech.get('enabled') is False or tech.get('missing_prerequisites'):
                 raise ValueError('Research unavailable or already finished. Recheck the live technology frontier.')
+            if self.observation.get('research') and not watching:
+                raise ValueError('Another technology is active. Service the current research first.')
+            if watching:
+                # Observe the existing engine job. Even a legacy failure count
+                # must not prevent a read-only completion check.
+                plan['nodes']=[]
+            else:
+                research_ready(self,tech)
         if name=='craft':
             for tech,record in self.state.get('trigger_attempts',{}).items():
                 if record['recipe']!=args['recipe'] or record.get('credited') is True:continue
@@ -217,6 +229,8 @@ class Controller:
         if self.state.get('blocker',{}).get('skill')==name:self.state.pop('blocker',None)
         self.state['active']=plan;self.state['revision']+=1;self.save()
         self.event('skill_started',id=plan['id'],name=name,objective=objective)
+        if watching:
+            self.event('research_attached',technology=args['technology'])
         self.public('Executing '+name,objective or name.replace('_',' ').capitalize(),blocker='')
     def resolve(self,args):
         result=copy.deepcopy(args)
@@ -484,7 +498,9 @@ class Controller:
             passed=bool(network is not None and network==consumer.get('electric_network_id') and steam and
                         actual['generator_status']=='working' and actual['consumer_status']=='working' and actual['consumer_energy']>0)
         elif kind=='technology':
-            values=self.client.request('technology',{'name':c['name']});actual=bool(values and values[0]['researched']);passed=actual
+            values=self.client.request('technology',{'name':c['name']})
+            actual=any(t.get('name')==c['name'] and t.get('researched') for t in values)
+            passed=actual
         else:
             actual=self.client.request('entity',self.resolve(c['entity'])).get('status_name');passed=actual==c['status']
         return {'check':c,'actual':actual,'passed':passed}
@@ -533,6 +549,8 @@ class Controller:
                 if key:plant[key]=unit
             self.state['steam_plant']=plant
             self.event('steam_installation',**plant)
+        if status=='completed' and a['name']=='research':
+            self.state.get('failures',{}).pop(a['signature'],None)
         if status=='blocked' and a.get('pending'):
             try:
                 job=self.client.request('job')
@@ -564,8 +582,27 @@ class Controller:
         if self.state['paused'] or not self.state['active']:self.save();return
         a=self.state['active']
         try:
-            if delta or old.get('research_progress')!=self.observation.get('research_progress'):
+            research = a['name']=='research'
+            if (delta and not research) or old.get('research_progress')!=self.observation.get('research_progress'):
                 a['progress_tick']=self.observation['tick']
+            if research and a['index']>=len(a['nodes']) and self.observation.get('research'):
+                target = a['arguments']['technology']
+                if self.observation['research']==target and (self.state.get('steam_plant') or {}).get('lab'):
+                    tick = self.observation['tick']
+                    if tick-a.get('last_lab_check',a['start_tick'])>=180:
+                        a['last_lab_check']=tick
+                        boiler=self.state['steam_plant'].get('boiler')
+                        blockers=self.observation.get('diagnostics',{}).get('blockers',[])
+                        if boiler and any(e.get('unit_number')==boiler and e.get('status')=='no_fuel' for e in blockers):
+                            self.finish('deferred','Boiler out of fuel. Checking the live fuel inventory.')
+                            return
+                        lab=live_part(self,'lab','lab')
+                        if not powered(lab):
+                            self.finish('deferred','Lab lost power. Checking the boiler before continuing research.')
+                            return
+                        if lab.get('status_name') in ('no_ingredients','item_ingredient_shortage') or tick-a['progress_tick']>=900:
+                            self.finish('deferred','Research stopped advancing. Checking lab inputs and power.')
+                            return
             if self.observation['tick']-a.get('progress_tick',a['start_tick'])>60*90:
                 raise RuntimeError('No observed progress for 90 game seconds; inspect the current prerequisite')
             if self.observation['tick']-a['start_tick']>60*1200:raise RuntimeError('Skill exceeded 20 minutes of game time')
@@ -621,6 +658,26 @@ class Controller:
                 elif e.get('status_name') in ('no_fuel','no_power','no_ingredients'):
                     raise RuntimeError('Machine stopped before requested output: '+e['status_name'])
             else:
+                if node['operation']=='research' and not a.get('pending'):
+                    current=self.observation.get('research')
+                    target=node['arguments']['technology']
+                    if current and current!=target:
+                        self.finish('deferred','Research changed before submission. Checking the current lab task.')
+                        return
+                    if current==target:
+                        a['index']+=1
+                        self.event('research_attached',technology=target)
+                        self.save()
+                        return
+                    # Recheck at dispatch, including restored plans from older controllers.
+                    live=self.client.request('technology',{'name':target})
+                    if len(live)!=1 or live[0].get('name')!=target:
+                        raise ValueError('Research changed before submission')
+                    if live[0].get('researched'):
+                        a['index']+=1
+                        self.save()
+                        return
+                    research_ready(self,live[0])
                 result=self._perform(node['operation'],self.resolve(node['arguments']))
                 if result is not None:
                     if result.get('reach_rejected'):

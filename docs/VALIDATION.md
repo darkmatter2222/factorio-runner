@@ -10,7 +10,12 @@ python tools/headless_regression.py --binary /path/to/factorio/bin/x64/factorio 
 The first stage runs a 14,500-tick benchmark in a temporary world. Only the
 test mod creates fixtures. It places a lab over copper and checks that the
 real bridge mines exactly two ore with a duplicate command and leaves the
-lab intact. A separate steam layout must power a radar and a lab. Real
+lab intact. A separate steam layout must power a radar and a lab. The radar then drains
+the fuel and steam buffer. The character mines coal, walks to the station
+and inserts fuel with a repeated receipt ID. The test requires a working
+generator and powered radar again. The Python planner separately replays
+the outage snapshot and must propose the same boiler transfer. An idle lab
+can retain charge after the radar loses power. Real
 smelting must unlock electronics and steam power. The last check distinguishes
 producing a lab from obtaining native technology credit. On build 88205
 the playerless lab craft returned **credit=false**. A passing fixture means
@@ -30,7 +35,14 @@ one lab. The controller observed both early production unlocks, persisted
 the missing lab credit and avoided a duplicate craft after restart. Scripted
 skill requests and the built-in prerequisite planner drove this run.
 
-For the outstanding viewer check, stop the controller, close the old viewer,
+A connected bridge 16 session verified the lab craft trigger and completed
+Automation on a working lab. Its later outage is covered by
+`tests/test_research_service.py`, including four remaining lab packs, a
+previously verified plant, an existing technology and duplicate submission
+prevention. These replay tests simulate the queue. They do not certify live
+research recovery on a particular Steam save.
+
+For a fresh viewer check, stop the controller, close the old viewer,
 pull main, run `python runner.py restart`, then `play.cmd`. Check for bridge
 16, one following non-admin viewer and a single `locked_player` lab craft.
 Verify the follower cannot steer, spectator mode returns, permissions are

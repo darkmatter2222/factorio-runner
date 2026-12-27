@@ -13,6 +13,10 @@ When reserve_inputs is true, copy the exact step and count. Keep prepared plates
 and gears for their intended use. Never treat recycling as the source of ore.
 While awaiting_load, prepare the offered ingredients until science is unlocked,
 then supply the installed lab and select eligible science. Only verified working demand proves operational power.
+Service the active research before selecting another technology. A previously
+verified plant can run out of fuel. Check the live boiler, lab power and pack
+inventory before crafting more science. Use the research skill for technology
+selection. The controller monitors active research without queueing it again.
 After repeated reads choose a grounded skill. Inspect only a specific new missing fact.
 
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,

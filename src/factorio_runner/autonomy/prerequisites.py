@@ -7,7 +7,7 @@ from ..factory_plan import inventory_counts, material_plan
 from ..rcon import BridgeRejected
 from .knowledge import technology_frontier
 from .preflight import craft_options
-from .steam import find_installation, science_handoff
+from .steam import find_installation, science_handoff, service_power
 
 
 def candidate(name, **args):
@@ -123,6 +123,9 @@ def next_step(c):
     if char.get('crafting_queue') or (c.observation.get('job') or {}).get('status') == 'running':
         return {'reason': 'Character is busy'}
     stock = inventory_counts(char['inventory'])
+    service = service_power(c, stock, failed, gather)
+    if service:
+        return service
     blocker = c.state.get('blocker') or {}
     if blocker.get('ready_to_collect') and blocker['skill']=='smelt':
         args = blocker['arguments']
@@ -142,6 +145,11 @@ def next_step(c):
                 c.public('Checking research credit', blocker='Craft completed but '+key+' is still locked')
     frontier = technology_frontier(technologies)
     ready = frontier['ready']
+    current = c.observation.get('research')
+    if current:
+        active = next((t for t in technologies if t['name']==current and not t.get('researched')),None)
+        if active and active.get('ingredients') and active.get('research_mode')=='science':
+            ready = [active]
     if not ready:
         return {'reason': 'No ready rocket prerequisite', 'remaining': frontier['remaining_count']}
     recipes = c.client.request('recipes')
@@ -207,7 +215,7 @@ def next_step(c):
 
     # Supply a bounded first batch for a real science dependency, never queue a trigger.
     science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
-    handoff = science_handoff(c,science,stock,failed)
+    handoff = science_handoff(c,science,stock,failed,material_step,recipes)
     if handoff:
         return handoff
     for tech in sorted(science, key=lambda r: r.get('count') or 0):

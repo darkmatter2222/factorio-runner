@@ -23,6 +23,7 @@ script.on_init(function()
   local pos={x=2.5,y=0.5}
   storage.ore=assert(s.create_entity{name='copper-ore',position=pos,amount=100})
   storage.cover=place('lab',pos)
+  storage.coal=assert(s.create_entity{name='coal',position={-1.5,-1.5},amount=100})
   c.update_selected_entity(pos)
   assert(c.selected==storage.cover,'Fixture did not reproduce cursor collision')
   for _,part in ipairs(helpers.json_to_table([=[@LAYOUT@]=])) do
@@ -65,6 +66,27 @@ script.on_event(defines.events.on_tick,function()
     assert(storage.load.energy>0 and storage.load.electric_network_id==storage.lab.electric_network_id)
     assert(storage['steam-engine'].status==defines.entity_status.working)
     log('RUNNER_TEST Pump, boiler, working steam engine, radar load and lab energy passed')
+  elseif t==700 then
+    request('mine',{name='coal',position=storage.coal.position,item='coal',count=3,ticks=650},'coal')
+  elseif t==1400 then
+    assert(c.get_item_count('coal')==3)
+    request('walk',{position={x=57.5,y=-22.5}},'walk-to-boiler')
+  elseif t==8700 then
+    assert(request('job').status=='done','Travel to power station failed')
+    local boiler=request('entity',{name='boiler',position=storage.boiler.position})
+    local lab=request('entity',{name='lab',position=storage.lab.position})
+    -- An idle lab can retain charge through an outage. Test the actual load.
+    assert(storage.load.energy==0 and storage['steam-engine'].get_fluid_count('steam')==0,
+           'Expected radar outage and exhausted steam')
+    assert(boiler.status_name=='no_fuel','Expected boiler out of fuel')
+    log('RUNNER_OUTAGE '..helpers.table_to_json{boiler=boiler,lab=lab,generator=storage['steam-engine'].unit_number,coal=c.get_item_count('coal')})
+    local fill={unit_number=boiler.unit_number,inventory='fuel',item='coal',count=3,direction='insert'}
+    assert(request('transfer',fill,'refuel').moved==3)
+    assert(request('transfer',fill,'refuel').moved==3)
+  elseif t==9050 then
+    assert(storage.load.energy>0 and storage.lab.energy>0 and storage['steam-engine'].status==defines.entity_status.working)
+    assert(c.get_item_count('coal')==0)
+    log('RUNNER_TEST Grid outage, character refuel and power recovery passed')
   elseif t==11500 then
     assert(f.technologies['steam-power'].researched and f.technologies.electronics.researched)
     for _,ore in ipairs({'iron-ore','copper-ore'}) do

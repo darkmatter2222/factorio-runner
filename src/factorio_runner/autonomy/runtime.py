@@ -120,7 +120,11 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     idle_decisions+=1
                 pause=model_errors>=3 and not assist and not active and not token.get('active')
                 delay=min(30,2**min(model_errors,5))
-                if assist and task and task.get('step') and error.get('validation_errors'):delay=min(delay,2)
+                if assist and task and task.get('step') and error.get('validation_errors'):
+                    # Never execute the malformed call. Recompute a bounded
+                    # alternative immediately from authoritative game state.
+                    idle_decisions=2
+                    delay=0
                 retry_at=time.monotonic()+delay
                 controller.event('model_error',attempt=model_errors,error=error,
                                  retry_seconds=None if pause else delay,diagnostic_file='runtime/last-model-error.json')
@@ -219,7 +223,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
                     task={'reason':str(exc)[:300]}
                     controller.event('prerequisite_unavailable',**task)
-            if not active and task and task.get('step') and idle_decisions>=2:
+            if not active and task and task.get('step') and (task.get('automatic') or idle_decisions>=2):
                 # A fallback is a new controller proposal, never a replay of a failed action.
                 try:
                     current=next_step(controller)
@@ -230,7 +234,10 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                         objective=f"{step['name'].capitalize()} {args.get('count',1)} {item} for {current['target']}"
                         if current['mode']=='shore survey':objective='Survey a charted pump site for steam power'
                         if current['mode']=='steam installation':objective='Build and fuel a verified shoreline steam layout'
-                        if current['mode']=='lab science':objective='Supply and research '+current['target']
+                        if current['mode']=='lab science':
+                            objective=('Monitoring active ' if current.get('automatic') else 'Supply and research ')+current['target']
+                        if current['mode']=='power recovery':
+                            objective=('Gathering coal for boiler ' if step['name']=='gather' else 'Refueling boiler ')+str(current['boiler'])+' for lab '+str(current['lab'])
                         controller.submit(step['name'],step['arguments'],objective,prerequisite=current)
                         controller.event('prerequisite_started',source='controller',**current)
                         last_query={};reads=0;errors=0;inspection_counts={};planning_stalls=0
@@ -241,7 +248,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                     controller.event('prerequisite_rejected',error=last_query['prerequisite_rejected'])
                 idle_decisions=0;task=None
             # Preplan one successor while the current skill runs its final nodes.
-            near_end=active and not active.get('prerequisite') and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
+            near_end=active and active['name']!='research' and not active.get('prerequisite') and len(active['nodes'])-active['index']<=2 and prefetched!=active['id']
             if not active and task and task.get('waiting_for_credit'):
                 retry_at=refresh_at
             elif not active or near_end:
@@ -272,6 +279,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
         if time.monotonic()-last_status>=10:
             active=controller.state['active'];char=controller.observation['character']
             controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'waiting_for_credit' if task and task.get('waiting_for_credit') else 'retry_wait' if time.monotonic()<retry_at else 'idle',
+                research=controller.observation.get('research'),research_progress=controller.observation.get('research_progress'),
                 skill=active['name'] if active else None,node=active['index'] if active else None,
                 total_nodes=len(active['nodes']) if active else None,position=char.get('position'),
                 model_wait_seconds=round(time.monotonic()-worker.started,1) if worker.busy else None,pause_reason=controller.state.get('pause_reason'))

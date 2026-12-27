@@ -83,6 +83,8 @@ def describe(e):
         return GOOD, 'RECOVERED', 'Follower check working again'
     if kind == 'skill_started':
         return BUSY, words(e['name']).upper(), e.get('objective') or 'Starting work'
+    if kind == 'model_error' and e.get('retry_seconds')==0:
+        return BUSY, 'REPLANNING', 'Rechecking the live prerequisite'
     if kind == 'model_error' and isinstance(e.get('error'),dict) and e['error'].get('validation_errors') and e.get('retry_seconds'):
         return BUSY, 'REPLANNING', f"Retrying model in {e['retry_seconds']}s"
     if kind == 'resource_retargeted':
@@ -102,6 +104,10 @@ def describe(e):
         return GOOD, 'READY', f"{e['count']} x {words(e['item'])} ready to collect"
     if kind == 'trigger_verified':
         return GOOD, 'UNLOCKED', words(e['technology'])
+    if kind == 'skill_deferred':
+        return BUSY, 'RECOVERY', problem(e)
+    if kind == 'research_attached':
+        return BUSY, 'MONITORING', words(e['technology'])
     if kind == 'research_held':
         return BAD, 'SCIENCE HELD', e['reason']+' / Rechecking every 15s'
     if kind == 'trigger_uncredited':
@@ -117,6 +123,8 @@ def describe(e):
     if kind == 'status':
         pos = e.get('position') or {}
         where = f"  /  X {pos['x']:.1f}  Y {pos['y']:.1f}" if 'x' in pos and 'y' in pos else ''
+        if e.get('skill')=='research' and e.get('research') and e.get('research_progress') is not None:
+            return BUSY, 'RESEARCH', f"{words(e['research']).capitalize()}  /  {e['research_progress']:.1%}{where}"
         if e.get('skill'):
             return BUSY, 'WORKING', f"{words(e['skill']).capitalize()}  /  {e['node']} of {e['total_nodes']} steps done{where}"
         wait = e.get('model_wait_seconds')
