@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 13
+local REVISION = 14
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -200,50 +200,96 @@ local function recipe_categories(recipe)
   for _,category in ipairs(recipe.additional_categories or {}) do result[#result+1]=category end
   return result
 end
+-- Bound the ribbon to two lines. Keep the full text available on hover.
+local function hud_text(text,width,size)
+  local used=0
+  for i=1,#text do
+    local b=text:byte(i)
+    if b<128 or b>=192 then
+      used=used+size*(b>=192 and 1 or b==32 and 0.28 or 0.55)
+      if used>width-size then return text:sub(1,i-1)..'...' end
+    end
+  end
+  return text
+end
 local function update_hud(p)
   local s=state();local c=actor()
   local root=p.gui.screen
   local frame=root.runner_status
-  -- Existing saves may already contain the revision 8 frame with a small caption.
-  if frame and not frame.runner_body then
-    frame.destroy()
-    frame=nil
-  end
+  if frame and not frame.ribbon then frame.destroy();frame=nil end
   if not frame then
     frame=root.add{type='frame',name='runner_status',direction='vertical'}
-    frame.location={x=16,y=64}
-    local title=frame.add{type='label',name='runner_title',caption='Factorio AI'}
-    title.style.font='runner-hud-title'
-    title.style.font_color={r=1,g=0.88,b=0.69}
-    title.drag_target=frame
-    local pane=frame.add{type='scroll-pane',name='runner_body',
-      horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
-    local label=pane.add{type='label',name='details',caption=''}
-    label.style.font='runner-hud-body'
-    label.style.single_line=false
+    local row=frame.add{type='flow',name='ribbon',direction='horizontal'}
+    row.style.horizontal_spacing=12
+    for _,name in ipairs({'brand','story','stats'}) do
+      local column=row.add{type='flow',name=name,direction='vertical'}
+      column.style.vertical_spacing=0
+      for _,line in ipairs({'headline','detail'}) do
+        local label=column.add{type='label',name=line,caption=''}
+        label.style.single_line=true
+      end
+    end
   end
-  -- Style dimensions use logical pixels. Reserve space for padding and a scrollbar.
-  frame.style.padding=10
   local scale=p.display_scale
   local screen=p.display_resolution
-  local pane=frame.runner_body
-  local width=math.min(819,math.max(208,math.floor(screen.width/scale*0.312)-57))
-  pane.details.style.maximal_width=width
-  pane.style.maximal_width=width+24
-  pane.style.maximal_height=math.max(100,math.floor((screen.height-80)/scale)-128)
-  local function message(value, fallback)
-    if not value or value=='' then return fallback end
-    return value
-  end
+  local width=math.max(1,math.floor(screen.width/scale)-16)
+  local compact=width<720 or screen.height/scale<560
+  local height=compact and 68 or 96
+  frame.style.padding=8
+  frame.style.width=width
+  frame.style.height=height
+  frame.location={x=math.floor(8*scale),y=math.max(0,screen.height-math.ceil((height+8)*scale))}
+  local row=frame.ribbon
+  local brand=width>=450 and (compact and 122 or 184) or 0
+  local stats=width>=1220 and 282 or 0
+  row.brand.visible=brand>0
+  row.stats.visible=stats>0
+  local space=width-20-(brand>0 and brand+12 or 0)-(stats>0 and stats+12 or 0)
   local n=s.narration or {}
   local job=s.job
-  pane.details.caption='Objective: '..message(n.objective,'Preparing the next work order')..
-    '\nAction: '..message(n.action,'Observing the factory')..
-    '\nBlocker: '..message(n.blocker,'None reported')..
-    '\nOutcome: '..message(n.outcome,'Awaiting live evidence')..
-    '\nCharacter: '..string.format('%.1f, %.1f',c.position.x,c.position.y)..
-    '\nJob: '..(job and (job.kind..' / '..job.status) or 'idle')..
-    '\nResearch: '..(c.force.current_research and c.force.current_research.name or 'none selected')
+  local green,amber,red={r=0.39,g=1,b=0.61},{r=1,g=0.75,b=0.32},{r=1,g=0.39,b=0.39}
+  local white={r=0.97,g=0.97,b=0.96}
+  local action=n.action or ''
+  local objective=n.objective or ''
+  if objective=='' then objective='Preparing the next work order' end
+  local waiting=action:match('^awaiting_load:')
+  local blocked=not waiting and n.blocker and n.blocker~=''
+  local phase,tint='PLANNING',amber
+  if waiting then phase='WAITING'
+  elseif blocked then phase,tint='BLOCKED',red
+  elseif job and job.status=='running' then phase=job.kind=='mine' and 'MINING' or 'WALKING'
+  elseif action:match('^Completed ') then phase,tint='DONE',green
+  elseif action:match('^Executing ') then
+    phase=({gather='GATHER',craft='CRAFTING',smelt='SMELTING',navigate='MOVING',build_cell='BUILDING'})[action:sub(11)] or 'WORKING'
+  end
+  local coords=string.format('X %.1f    Y %.1f',c.position.x,c.position.y)
+  local force=c.force
+  local research=force.current_research and
+    (string.format('%d%%  ',math.floor(force.research_progress*100))..force.current_research.name:gsub('%-',' ')) or 'No active research'
+  local detail,color=action~='' and action or 'Observing the factory',tint
+  if waiting then detail,color='Steam online. Waiting for science packs',amber
+  elseif blocked then detail,color=n.blocker:gsub('__factorio%-runner__/control%.lua:%d+: ',''),red
+  elseif n.outcome and n.outcome~='' then detail,color='Last  '..n.outcome:gsub('(%a)%-(%a)','%1 %2'),green
+  elseif stats==0 and force.current_research then detail,color=research,amber end
+  local tip=objective..'\n'..action..'\n'..detail..'\n'..coords..'\n'..research
+  frame.tooltip=tip
+  local function line(label,text,w,ink,role)
+    label.style.font=compact and 'runner-hud-compact' or role=='title' and 'runner-hud-title' or 'runner-hud-body'
+    label.style.width=w
+    label.style.font_color=ink
+    label.caption=role and text or hud_text(text,w,compact and 20 or 27)
+    label.tooltip=tip
+  end
+  if brand>0 then
+    line(row.brand.headline,'Factorio AI',brand,{r=1,g=0.88,b=0.69},'title')
+    line(row.brand.detail,phase,brand,tint,'phase')
+  end
+  line(row.story.headline,brand>0 and objective or phase..'  '..objective,math.max(space,1),brand>0 and white or tint)
+  line(row.story.detail,detail,math.max(space,1),color)
+  if stats>0 then
+    line(row.stats.headline,coords,stats,white)
+    line(row.stats.detail,research,stats,amber)
+  end
   p.game_view_settings.show_entity_info=true
   p.game_view_settings.show_research_info=true
   p.game_view_settings.show_minimap=true
@@ -265,7 +311,7 @@ local function follow_player(p,force)
   start_camera(p,c,s)
 end
 -- Associate the AI character only for a real trigger craft. The viewer
--- remains in the cutscene and never gains control of the character.
+-- returns to the camera within the same request, before another game tick.
 local function eligible_follower(c)
   local s=state()
   if s.craft_viewer or #game.connected_players~=1 or c.player or c.associated_player then return nil end
@@ -311,9 +357,7 @@ local function prepare_player_craft(p,c,s)
   local ok,err=pcall(function()
     assert(p.controller_type==defines.controllers.spectator,'Expected spectator')
     p.set_controller{type=defines.controllers.character,character=c}
-    assert(p.character==c,'Runner character binding failed')
-    start_camera(p,c,s)
-    assert(p.controller_type==defines.controllers.cutscene and p.cutscene_character==c,'Follower camera binding failed')
+    assert(p.controller_type==defines.controllers.character and p.character==c,'Runner character binding failed')
   end)
   if not ok then
     release_craft_viewer(s)
@@ -343,6 +387,7 @@ handlers.announce=function(a)
     if value then n[key]=value:gsub('[%c%[%]]',' ') end
   end
   s.narration=n
+  s.hud_error=nil
   local chat_due=a.chat and (not s.last_chat_tick or game.tick-s.last_chat_tick>=300)
   for _,p in pairs(game.connected_players) do
     local ok,err=pcall(update_hud,p);if not ok then s.hud_error=tostring(err) end
@@ -628,7 +673,19 @@ handlers.craft=function(a)
       s.craft_viewer=p.index
     end
   end
-  local ok,n=pcall(function() return crafter.begin_crafting(spec) end)
+  -- A cutscene player has no manual crafter in 2.1. Queue while bound to
+  -- the runner, then restore the camera before returning control to the engine.
+  local ok,n=pcall(function()
+    local queued=crafter.begin_crafting(spec)
+    if queued>0 and a.player_craft then
+      start_camera(crafter,c,s)
+      assert(crafter.controller_type==defines.controllers.cutscene and
+             crafter.cutscene_character==c,'Follower camera binding failed after queue')
+    end
+    return queued
+  end)
+  -- A post-queue camera failure may have consumed ingredients. Preserve the
+  -- unknown outcome and never submit a second craft automatically.
   if not ok or n==0 then
     if a.trigger_technology then release_craft_viewer(s) end
     if not ok then error(n) end

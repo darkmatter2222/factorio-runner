@@ -8,17 +8,18 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 13 retains the larger HUD. The title increased from 27 to 35,
-details from 21 to 27 and maximum text width from 630 to 819 logical pixels. New viewer launches use `--fullscreen=false`
-and `--disable-audio` with the isolated viewer configuration. Drag the Factorio AI title to reposition it.
-Long messages wrap, and the panel scrolls when its contents exceed the available height.
-Camera zoom is independent of this change.
+runner.local.json and runtime directory. Bridge 14 anchors Factorio AI across the bottom
+of the follower window. The two rows show the current objective and activity,
+plus the last result or a blocker. Wide windows also show coordinates and research.
+Small windows use compact type. Hover for the full text of shortened captions.
+Resizing the window or changing UI scale repositions the bar automatically.
+Camera zoom stays independent. New viewers launch windowed with audio disabled.
 
-To upgrade an existing world from bridge 12 or earlier,
+To upgrade an existing world from bridge 13 or earlier,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
-Confirm `RESTART READY` shows `bridge_revision=13`. Keep the existing world.
+Confirm `RESTART READY` shows `bridge_revision=14`. Keep the existing world.
 
 The bridge now checks the player setting on the follower only. Startup reads the
 world again after the follower joins, before announcing `GAME READY`. If an optional
@@ -116,16 +117,17 @@ The controller can gather charted solids, use compatible runner furnaces outside
 registered modules, craft deterministic intermediates, and construct a starter
 steam plant from a verified kit. Other layouts still need Qwen.
 
-Watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` with measured inventory
+In the detailed log, watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` with measured inventory
 changes. `PREREQUISITE STARTED` identifies a controller fallback after idle decisions.
 The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
 A successful item craft alone does not establish research. When credit is missing,
 the controller remembers the method across restarts. With one following viewer on
-the same force, bridge 13 allows one native player craft after an uncredited
-character or associated craft. It temporarily binds the runner character to the
-viewer beneath the cutscene. It checks camera and character identity before
-calling `LuaPlayer.begin_crafting` using the AI inventory. It releases the
-binding on completion, failed start, camera cancellation, unfollow or disconnect.
+the same force, bridge 14 allows one native player craft after an uncredited
+character or associated craft. It binds only the runner character, checks its
+identity and queues the recipe on the character controller. It returns to the
+follower camera in the same request, before the next tick. This avoids the
+`No manual crafter.` error seen when starting a craft in cutscene mode.
+It releases the binding on completion, failed start, camera cancellation, unfollow or disconnect.
 The normal spectator camera resumes on completion. Live research remains the
 only authority for credit. An uncredited player craft cannot be retried by this fallback.
 
@@ -247,11 +249,24 @@ mock-tested factory live-tested.
 
 ## Console and model diagnostics
 
-`play.cmd` now prints readable timestamped startup, model request/response, execution,
-retry and pause events. Every ten seconds it reports whether the controller is planning,
-executing, waiting to retry or paused, plus character position and current skill/node.
-Model requests include correlation IDs, input character count, timeout and response timing;
-action events include stable receipt IDs. Use `play.cmd --json-logs` for JSON console events.
+The default console shows a timestamp, color-coded label and a short message.
+Green marks confirmed results, amber marks planning or active work, and red marks
+problems. Actions show requested counts. DONE shows positive inventory changes
+when measured. UNLOCKED requires a live technology check. For example,
+
+```text
+19:42:51  THINKING      | Planning lab for automation science pack
+19:42:53  GATHER        | Gathering copper ore for lab crafting
+19:43:01  STEP 2        | Mining 5 x copper ore
+19:43:08  DONE          | +5 copper ore
+```
+
+In Windows Terminal, `play.cmd` enables colors automatically. Use `--no-color`
+or set `NO_COLOR=1` to disable them. Redirected output and `--json-logs` are
+always plain. Use `--verbose` for all events, including request timing, receipt
+IDs, endpoints and file paths. Keep that view off the livestream.
+The files record every event even when the console combines repeated updates
+or shortens a message to fit the available width.
 
 Local files (ignored by Git):
 
@@ -386,4 +401,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 13 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 14 restart above.

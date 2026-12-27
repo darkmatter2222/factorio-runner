@@ -83,33 +83,54 @@ class BridgeTests(unittest.TestCase):
 
     def test_hud_upgrades_saved_panel_and_tracks_display_scale(self):
         self.make_hud()
-        self.lua.execute("""
-        panel.runner_status={details={},destroy=function() removed=true;panel.runner_status=nil end}
-        """)
-        result=self.call('announce',{'objective':'Gathering iron ore to smelt for lab construction'},'hud-1')
-        self.assertNotIn('hud_error',result['result'])
-        self.assertTrue(self.g.removed)
-        frame=self.g.panel.runner_status
-        pane=frame.runner_body
-        fonts=self.g.data.raw.font
-        self.assertEqual(fonts[frame.runner_title.style.font].size,35)
-        self.assertEqual(fonts[pane.details.style.font].size,27)
-        self.assertFalse(pane.details.style.single_line)
-        self.assertEqual(pane.details.style.maximal_width,819)
-        self.assertEqual(pane.vertical_scroll_policy,'auto')
-        self.lua.execute("""
-        panel.runner_status.style.padding=16
-        panel.runner_status.location={x=42,y=96}
-        viewer.display_resolution={width=1920,height=1080};viewer.display_scale=1.5
-        """)
-        result=self.call('announce',{'action':'Smelting'},'hud-2')
-        self.assertNotIn('hud_error',result['result'])
-        self.assertEqual(frame.style.padding,10)
-        self.assertEqual(pane.details.style.maximal_width,342)
-        self.assertEqual(pane.style.maximal_width,366)
-        self.assertLess(pane.style.maximal_height,720)
-        self.assertEqual(self.g.panel.runner_status.location.x,42)
-        self.assertIn('Smelting',pane.details.caption)
+        self.lua.execute("panel.runner_status={runner_body={},destroy=function() removed=true;panel.runner_status=nil end}")
+        for i,(width,height,scale) in enumerate(((3840,2160,1),(960,1000,1),(1920,1080,1.5),(960,1000,1.5),(720,800,2))):
+            with self.subTest(width=width,scale=scale):
+                self.g.viewer.display_scale=scale
+                self.g.viewer.display_resolution.width=width
+                self.g.viewer.display_resolution.height=height
+                result=self.call('announce',{'objective':'Gathering copper ore for lab crafting','action':'Executing gather'},'hud-'+str(i))
+                self.assertTrue(result['ok'],result)
+                self.assertNotIn('hud_error',result['result'])
+                self.assertTrue(self.g.removed)
+                frame=self.g.panel.runner_status
+                self.assertEqual(frame.location.x,int(8*scale))
+                self.assertGreaterEqual(frame.location.y,height*0.8)
+                self.assertLessEqual(frame.location.y+frame.style.height*scale,height)
+                self.assertAlmostEqual(frame.style.width*scale,width-16*scale,delta=scale)
+                row=frame.ribbon
+                self.assertEqual(row.direction,'horizontal')
+                self.assertEqual(row.stats.visible,width/scale>=1236)
+                self.assertEqual(row.brand.visible,width/scale>=466)
+                self.assertTrue(row.story.headline.style.single_line)
+                self.assertTrue(row.story.detail.style.single_line)
+                fonts=self.g.data.raw.font
+                self.assertEqual(fonts[row.story.headline.style.font].size,27 if width/scale>=736 else 20)
+                if width/scale>=736:
+                    self.assertEqual(row.brand.headline.caption,'Factorio AI')
+                    self.assertEqual(fonts[row.brand.headline.style.font].size,35)
+                    self.assertEqual(row.story.headline.caption,'Gathering copper ore for lab crafting')
+
+    def test_hud_prioritizes_blockers_and_live_jobs_over_stale_state(self):
+        self.make_hud()
+        self.lua.execute("viewer.display_resolution.width=1440;force.current_research={name='steam-power'};force.research_progress=0.45")
+        objective='Mining '+'銅'*65
+        self.call('announce',{'objective':objective,'outcome':'+10 copper-plate','blocker':'No fuel'},'a')
+        row=self.g.panel.runner_status.ribbon
+        self.assertEqual(row.brand.detail.caption,'BLOCKED')
+        self.assertEqual(row.story.detail.caption,'No fuel')
+        self.assertEqual(row.story.detail.style.font_color.r,1)
+        self.assertIn('45%',row.stats.detail.caption)
+        self.assertIn(objective,row.story.headline.tooltip)
+        self.assertTrue(row.story.headline.caption.endswith('...'))
+        self.lua.execute("storage.runner.job={kind='mine',status='running'}")
+        self.call('announce',{'action':'Executing gather','blocker':''},'b')
+        self.assertEqual(row.brand.detail.caption,'MINING')
+        self.assertIn('+10 copper plate',row.story.detail.caption)
+        self.assertEqual(row.story.detail.style.font_color.g,1)
+        self.lua.execute("storage.runner.job.status='done'")
+        self.call('announce',{'action':'Completed gather'},'c')
+        self.assertEqual(row.brand.detail.caption,'DONE')
 
     def test_hud_merges_status_and_rate_limits_chat(self):
         self.make_hud()
@@ -117,7 +138,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(a['ok'],a);self.assertNotIn('hud_error',a['result'])
         self.lua.execute('game.tick=200')
         self.call('announce',{'action':'Walking','chat':True},'public-2')
-        self.assertIn('Build power',self.g.panel.runner_status.runner_body.details.caption)
+        self.assertIn('Build power',self.g.panel.runner_status.ribbon.story.headline.caption)
         self.assertEqual(self.g.chats,1)
         self.lua.execute('game.tick=400')
         self.call('announce',{'action':'Arrived','chat':True},'public-3')

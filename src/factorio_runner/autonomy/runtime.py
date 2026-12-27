@@ -272,13 +272,15 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
     return {'status':'stopped','world_id':controller.state['world_id']}
 
 
-def run(args,root=ROOT):
-    log=RunLog(root,json_console=getattr(args,'json_logs',False))
+def run(args,root=ROOT,*,exit_on_error=False):
+    log=RunLog(root,json_console=getattr(args,'json_logs',False),
+               verbose=getattr(args,'verbose',False),no_color=getattr(args,'no_color',False))
     try:
         return _run(args,root,log)
     except Exception as exc:
         log.emit({'event':'fatal','error_type':type(exc).__name__,'error':str(exc)[:1000],
                   'next':'See runtime/player.log; no automatic save reset or game-process termination'})
+        if exit_on_error:raise SystemExit(1) from None
         raise
     finally:log.close()
 

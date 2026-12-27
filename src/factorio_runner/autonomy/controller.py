@@ -47,11 +47,14 @@ class Controller:
         with path.open('a',encoding='utf-8') as f:f.write(json.dumps(event)+'\n')
         self.emit_callback(event)
     def public(self,action,objective=None,*,outcome=None,blocker=None):
-        args={'action':action[:200]}
-        if objective:args['objective']=objective[:200]
-        if outcome is not None:args['outcome']=outcome[:200]
-        if blocker is not None:args['blocker']=blocker[:200]
-        try:self.client.request('announce',args,'controller-public-'+uuid.uuid4().hex)
+        def limit(text):return text.encode('utf-8')[:200].decode('utf-8',errors='ignore')
+        args={'action':limit(action)}
+        if objective:args['objective']=limit(objective)
+        if outcome is not None:args['outcome']=limit(outcome)
+        if blocker is not None:args['blocker']=limit(blocker)
+        try:
+            reply=self.client.request('announce',args,'controller-public-'+uuid.uuid4().hex)
+            if reply and reply.get('hud_error'):self.event('hud_warning',error=reply['hud_error'])
         except Exception as exc:self.event('hud_warning',error=str(exc)[:300])
     def record_entities(self,value):
         if isinstance(value,dict):
@@ -194,7 +197,8 @@ class Controller:
             plan['prerequisite']=prerequisite
         if self.state.get('blocker',{}).get('skill')==name:self.state.pop('blocker',None)
         self.state['active']=plan;self.state['revision']+=1;self.save()
-        self.event('skill_started',id=plan['id'],name=name,objective=objective);self.public('Executing '+name,objective)
+        self.event('skill_started',id=plan['id'],name=name,objective=objective)
+        self.public('Executing '+name,objective or name.replace('_',' ').capitalize(),blocker='')
     def resolve(self,args):
         result=copy.deepcopy(args)
         if 'ref' in result:
@@ -208,7 +212,9 @@ class Controller:
             a['sequence']+=1;p={'id':a['id']+'-'+str(a['sequence']),'operation':operation,'arguments':args};a['pending']=p;self.save()
         elif p['operation']!=operation or p['arguments']!=args:raise RuntimeError('Pending action differs from persisted intent')
         if 'receipt' not in p:
-            self.event('action_started',action_id=p['id'],operation=operation,skill=a['name'],node=a['index']+1)
+            self.event('action_started',action_id=p['id'],operation=operation,skill=a['name'],node=a['index']+1,
+                       target=args.get('item') or args.get('recipe') or args.get('technology') or args.get('name'),
+                       count=args.get('count'),direction=args.get('direction'))
             try:p['receipt']=self.client.request(operation,args,p['id'])
             except BridgeRejected as exc:
                 # Retry only a typed precondition rejection corroborated by the
@@ -464,8 +470,8 @@ class Controller:
     def finish(self,status,reason=None,evidence=None):
         a=self.state['active']
         task=a.get('prerequisite',{})
+        delta=changes(a['baseline'],self.observation).get('inventory_delta',{}) if status=='completed' else {}
         if status=='completed' and task:
-            delta=changes(a['baseline'],self.observation).get('inventory_delta',{})
             self.event('prerequisite_completed',target=task['target'],skill=a['name'],inventory_delta=delta)
             if task['mode']=='shore survey':
                 self.state['shore_survey']={**task['site'],'observed_tick':a['start_tick']}
@@ -498,9 +504,8 @@ class Controller:
         # Preserve full failed/successful intent in separate files, bounded context summaries only.
         write_json(self.root/'runtime/skills'/ (a['id']+'.json'),a)
         self.state['history']=(self.state['history']+[row])[-30:];self.state['active']=None;self.state['revision']+=1
-        self.event('skill_'+status,**row)
+        self.event('skill_'+status,**row,inventory_delta=delta)
         if status=='completed':
-            delta=changes(a['baseline'],self.observation).get('inventory_delta',{})
             gained=', '.join(f'+{v} {k}' for k,v in delta.items() if v>0)
             self.public('Completed '+a['name'],outcome=gained or a['name']+' completed',blocker='')
         else:

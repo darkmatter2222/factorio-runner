@@ -208,7 +208,7 @@ class PlayerCraftTests(unittest.TestCase):
           viewer.controller_type=spec.type
         end
         viewer.begin_crafting=function(spec)
-          assert(viewer.controller_type==3 and viewer.cutscene_character==char)
+          if viewer.controller_type~=1 or viewer.character~=char then error('No manual crafter.') end
           crafted=crafted+spec.count;char.crafting_queue={{recipe=spec.recipe}};return spec.count
         end
         """)
@@ -223,6 +223,30 @@ class PlayerCraftTests(unittest.TestCase):
         self.assertIsNone(self.b.g.char.player)
         self.assertEqual(self.b.g.viewer.controller_type,3)
         self.assertFalse(self.b.g.force.technologies.red.researched)
+
+    def test_zero_queued_restores_spectator_camera(self):
+        self.b.lua.execute("viewer.begin_crafting=function() return 0 end")
+        reply=self.b.call('craft',self.args)
+        self.assertFalse(reply['ok'])
+        self.assertEqual(reply['outcome'],'not_started')
+        self.assertIsNone(self.b.g.char.player)
+        self.assertEqual(self.b.g.viewer.controller_type,3)
+
+    def test_camera_failure_after_queue_must_not_replay_craft(self):
+        self.b.lua.execute("""
+        local switch=viewer.set_controller
+        viewer.set_controller=function(spec)
+          if spec.type==3 and viewer.character then error('Camera unavailable') end
+          switch(spec)
+        end
+        """)
+        for _ in range(2):
+            reply=self.b.call('craft',self.args)
+            self.assertFalse(reply['ok'])
+            self.assertNotIn('outcome',reply)
+        self.assertEqual(self.b.g.crafted,1)
+        self.assertIsNone(self.b.g.char.player)
+        self.assertEqual(self.b.g.viewer.controller_type,3)
 
     def test_cancel_or_disconnect_detaches_ai(self):
         for event in ('viewer.exit_cutscene()','events[5]({player_index=7})'):

@@ -20,16 +20,24 @@ and `--model`, or copy `agent.example.json` to `agent.local.json`. The check ver
 real structured model response without starting the game. The launcher then discovers
 Steam, starts/resumes the isolated world and opens the follower viewer.
 
-Readable logs are saved in `runtime/player.log`; model schema diagnostics are in
-`runtime/last-model-error.json`. Use `play.cmd --json-logs` for JSON console events.
+## Livestream view
+
+Run **`play.cmd`** in Windows Terminal for a color-coded play-by-play.
+Green marks results, amber marks thinking and work in progress, and red flags
+failures or blockers. The two-line Factorio AI bar spans the bottom of the follower
+window, leaving the player and minimap clear. Hover for the full text.
+
+Use `play.cmd --verbose` for detailed events, `--no-color` for plain text or
+`--json-logs` for machine output. Full diagnostics stay in `runtime/player.log`
+and `runtime/player.jsonl`. Model schema errors go to `runtime/last-model-error.json`.
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Keep runtime and saves. Bridge 13 searches for a complete steam layout and a
+Keep runtime and saves. Bridge 14 searches for a complete steam layout and a
 safe construction position, then checks whether the lab actually draws power.
 It can temporarily link the runner character beneath the follower camera to
 attempt one native player craft for a missing research trigger.
-Drag the title to move the panel. The Steam viewer launches windowed with audio disabled.
+The Steam viewer launches windowed with audio disabled.
 To upgrade, stop the player with Ctrl+C, close the viewer, pull main, run
 `python runner.py restart` and launch `play.cmd`.
 

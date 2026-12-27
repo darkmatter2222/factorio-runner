@@ -1,3 +1,17 @@
+# Revision 14 livestream and manual crafting
+
+Run `python -m unittest discover -s tests -v` with test extras. The console
+tests cover color resets, redirection, diagnostic retention and narrow terminals.
+Lua tests exercise saved-panel migration, scaling and long captions. A mock player
+rejects crafts while in cutscene mode and exercises zero queued, queue exceptions,
+camera failure after queueing, duplicate receipts, cleanup and disconnect.
+
+For live verification, restart into bridge 14 and open `play.cmd`. Check a half-width
+viewer and a maximized viewer. Confirm the bottom bar stays clear of the character
+and the minimap. During a trigger craft, verify the camera remains on the runner,
+the actual inventory changes and the technology is credited before claiming success.
+The mock tests cannot certify Steam rendering or engine research attribution.
+
 # Revision 13 shoreline and research regression
 
 Run `python -m unittest discover -s tests -v` with test extras. The steam tests
@@ -28,9 +42,9 @@ it attempted one associated lab craft, reported the lock and navigated to the su
 point. No private logs or save data are needed by the regression suite.
 
 For live verification, stop the player, close the viewer, pull main, run
-`python runner.py restart` and check for bridge revision 13. Start `play.cmd`.
+`python runner.py restart` and check for bridge revision 14. Start `play.cmd`.
 Check the windowed muted camera, readable panel, live character movement and
-the trigger outcome. Only `TRIGGER VERIFIED` confirms the research. Steam,
+the trigger outcome. In the detailed log, only `TRIGGER VERIFIED` confirms the research. Steam,
 live Qwen, native trigger credit, a real power plant and a rocket still need a live run.
 
 # Rocket prerequisite execution

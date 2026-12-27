@@ -21,7 +21,10 @@ def main():
     play=sub.add_parser('play',help='Standalone Qwen player; no OpenCode required')
     play.add_argument('--goal',default='goal.md');play.add_argument('--base-url');play.add_argument('--model')
     play.add_argument('--no-watch',action='store_true');play.add_argument('--attach',action='store_true')
-    play.add_argument('--json-logs',action='store_true',help='Emit JSON console events instead of readable logs')
+    play.add_argument('--no-color',action='store_true',help='Use plain console text')
+    output=play.add_mutually_exclusive_group()
+    output.add_argument('--verbose',action='store_true',help='Show every diagnostic event in the console')
+    output.add_argument('--json-logs',action='store_true',help='Emit JSON console events instead of readable logs')
     play.add_argument('--check',action='store_true',help='Probe model and structured decisions without starting Factorio')
     control=sub.add_parser('control');control.add_argument('action',choices=['status','pause','resume','stop','cancel'])
     sub.add_parser('restart',help='Checkpoint and restart only this repo owned headless server')
@@ -43,7 +46,11 @@ def main():
             serve();return
         if args.command=='play':
             from .autonomy.runtime import run
-            out=run(args)
+            out=run(args,exit_on_error=not (args.json_logs or args.verbose or args.check))
+            if args.json_logs:
+                print(json.dumps(out))
+                return
+            if not args.check and not args.verbose:return
         elif args.command=='control':
             from .autonomy.runtime import send_control
             out=send_control(args.action)
@@ -52,7 +59,7 @@ def main():
         elif args.command=='restart':
             from .restart import restart
             from .autonomy.diagnostics import RunLog
-            log=RunLog(ROOT)
+            log=RunLog(ROOT,verbose=True)
             try:out=restart(emit=log.emit)
             finally:log.close()
         elif args.command=='start':out=start(watch=args.watch)
