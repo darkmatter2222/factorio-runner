@@ -24,10 +24,12 @@ Inspect names: observe, resources, recipes, technology, scan, entity, spatial, m
 Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
 Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
 planning.prerequisite is derived from live technology, recipes and inventory. Prefer its exact step.
-A completed craft with credited=false is an unresolved trigger. Only use the exact controller-supplied associated craft if offered. Never retry it independently.
+A completed craft with credited=false is an unresolved trigger. Only use the exact controller-supplied trigger craft if offered. Never retry it independently.
 When blocker is present, resolve its missing prerequisites before returning to the rocket technology overview.
 Choose a smaller feasible batch or a supplied suggested skill; do not retry a rejected material plan unchanged.
 technology_frontier {target:"rocket-silo"} computes unfinished prerequisites from the live game; trigger research must be performed, not queued.
+For steam installation copy the exact power_cell arguments including checks and fuel. Never build via work_order.
+steam_plant.status awaiting_load means the equipment exists. Supply its lab and verify active research before claiming power.
 Before using work_order, read playbook {name:"tool_contracts"} for exact operation arguments.
 playbook names: tool_contracts, index, whole_game, production, research_power, logistics, oil, rocket, recovery.
 For spatial/scan keep output bounded. note stores a short durable fact in arguments. Never claim a rocket without launch evidence.

@@ -8,22 +8,22 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 12 retains the larger HUD. The title increased from 27 to 35,
+runner.local.json and runtime directory. Bridge 13 retains the larger HUD. The title increased from 27 to 35,
 details from 21 to 27 and maximum text width from 630 to 819 logical pixels. New viewer launches use `--fullscreen=false`
 and `--disable-audio` with the isolated viewer configuration. Drag the Factorio AI title to reposition it.
 Long messages wrap, and the panel scrolls when its contents exceed the available height.
 Camera zoom is independent of this change.
 
-For the revision 11 `Not a player.` error after the Steam viewer joins,
+To upgrade an existing world from bridge 12 or earlier,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
-Confirm `RESTART READY` shows `bridge_revision=12`. Keep the existing world.
+Confirm `RESTART READY` shows `bridge_revision=13`. Keep the existing world.
 
 The bridge now checks the player setting on the follower only. Startup reads the
 world again after the follower joins, before announcing `GAME READY`. If an optional
 research eligibility check throws, `TRIGGER CRAFT WARNING` reports the failure once.
-The controller keeps observing and can perform other work. The associated craft stays
+The controller keeps observing and can perform other work. The trigger craft stays
 disabled until the check succeeds. Core world, character and inventory errors still
 stop startup.
 
@@ -113,27 +113,40 @@ authorizes an action.
 The supported tasks include preparing a single craft-item trigger, a first batch
 of science packs, and missing steam components for a known unpowered lab.
 The controller can gather charted solids, use compatible runner furnaces outside
-registered modules, and craft deterministic intermediates. Unsupported machine
-chains, missing resources and layout decisions still need Qwen. There is no
-automatic placement, power certification or research grant in this fallback.
+registered modules, craft deterministic intermediates, and construct a starter
+steam plant from a verified kit. Other layouts still need Qwen.
 
 Watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` with measured inventory
 changes. `PREREQUISITE STARTED` identifies a controller fallback after idle decisions.
 The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
 A successful item craft alone does not establish research. When credit is missing,
 the controller remembers the method across restarts. With one following viewer on
-the same force, bridge 12 can temporarily associate the AI character with that viewer
-for one real single-item trigger craft. This preserves the cutscene and uses the AI's
-ingredients. An earlier unassociated attempt is eligible for this distinct method once.
-The bridge clears its association on queue completion, failed start, unfollow or
-disconnect. Only a later live unlock establishes credit. The effect of association
-on Factorio's credit accounting still needs live verification.
+the same force, bridge 13 allows one native player craft after an uncredited
+character or associated craft. It temporarily binds the runner character to the
+viewer beneath the cutscene. It checks camera and character identity before
+calling `LuaPlayer.begin_crafting` using the AI inventory. It releases the
+binding on completion, failed start, camera cancellation, unfollow or disconnect.
+The normal spectator camera resumes on completion. Live research remains the
+only authority for credit. An uncredited player craft cannot be retried by this fallback.
 
-Once a powerless lab has a complete steam kit, the controller can survey a charted
-shore near the character or spawn. It checks actual pump placement and chooses a
-nearby standing point for one navigation skill. A successful survey is remembered.
-Qwen must recheck placement, fluid direction, fuel and a powered load before building.
-Survey results alone never certify a working power plant.
+### Starter power
+
+For an unpowered lab and a complete kit, the controller searches up to 48
+charted pump candidates around the actor and spawn. It tries mirrored layouts
+with zero, two or four pipes. Each includes one pump, a fueled boiler, one engine,
+one pole and one nearby lab from inventory. The original lab remains untouched.
+The bridge projects the entities and finds a single standing tile clear of the
+footprints and within range of the whole cell. The controller checks live ports,
+terrain, collisions and electrical coverage, then repeats preflight on submission.
+A previously surveyed pump position is never a reservation.
+
+`STEAM INSTALLATION` preserves unit numbers, including any partial build.
+The controller suppresses duplicate automatic builds. An idle lab with measured
+energy, matching network and steam for 120 ticks is recorded as `awaiting_load`,
+without claiming a successful power check. When available, the controller delivers
+automation science in batches and queues a ready single-pack technology once
+the lab holds enough packs. `STEAM LOAD VERIFIED` requires sustained working
+engine and lab evidence during research. Recheck existing equipment if blocked.
 
 ## Executable skills
 
@@ -373,4 +386,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 12 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 13 restart above.

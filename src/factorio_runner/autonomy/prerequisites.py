@@ -6,6 +6,7 @@ import json
 from ..factory_plan import inventory_counts, material_plan
 from ..rcon import BridgeRejected
 from .knowledge import technology_frontier
+from .steam import find_installation, science_handoff
 
 
 def candidate(name, **args):
@@ -142,6 +143,26 @@ def next_step(c):
     if not ready:
         return {'reason': 'No ready rocket prerequisite', 'remaining': frontier['remaining_count']}
     recipes = c.client.request('recipes')
+    refs = c.observation.get('diagnostics', {}).get('blockers', [])
+    powerless = any(e.get('type') == 'lab' and e.get('status') in
+                    ('no_power', 'not_connected_to_electric_network') for e in refs)
+    # Use the ready kit before returning to distant mines. Never start a
+    # duplicate station after a partial build or because an old lab is idle.
+    if (powerless and c.observation.get('steam_layout') and not c.state.get('steam_plant')
+            and all(stock[k] for k in ('offshore-pump','boiler','steam-engine','small-electric-pole','lab'))):
+        if not stock['coal']:
+            fuel = gather(c,'coal',5)
+            if fuel:
+                return {'mode':'power preparation','target':'boiler fuel','step':fuel}
+        else:
+            try:
+                installation = find_installation(c,stock,failed)
+                if installation:
+                    return installation
+            except BridgeRejected as exc:
+                # A rejected read-only projection should not starve an
+                # independent craft trigger. Transport failures still propagate.
+                c.event('steam_search_blocked',reason=str(exc)[:240])
     # Stock alone cannot establish that a craft trigger was credited.
     for tech in ready:
         trigger = tech.get('trigger') or {}
@@ -151,18 +172,23 @@ def next_step(c):
         if isinstance(item, dict):
             item = item['name']
         previous = c.state.get('trigger_attempts', {}).get(tech['name'])
-        associated = c.observation.get('trigger_craft_available') is True
-        # A revision 10 save can have an uncredited unowned craft. Only a
-        # different, eligible method can attempt that prerequisite once more.
-        if previous and (not associated or previous.get('method') == 'associated'):
+        method = 'character'
+        if c.observation.get('trigger_craft_available') is True:
+            method = 'player' if c.observation.get('player_trigger') else 'associated'
+        # Only advance to a distinct real crafting method, never downgrade.
+        methods = ['character', 'associated', 'player']
+        if previous and methods.index(method) <= methods.index(previous.get('method','character')):
             continue
         step = material_step(c, recipes, stock, item, stock[item] + 1)
         if step and not failed(c, step):
             return {'technology': tech['name'], 'target': item, 'mode': 'craft-item',
-                    'method': 'associated' if associated else 'character', 'step': step}
+                    'method': method, 'step': step}
 
     # Supply a bounded first batch for a real science dependency, never queue a trigger.
     science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
+    handoff = science_handoff(c,science,stock,failed)
+    if handoff:
+        return handoff
     for tech in sorted(science, key=lambda r: r.get('count') or 0):
         for pack in tech['ingredients']:
             item = pack['name']
@@ -175,10 +201,7 @@ def next_step(c):
 
     # An uncredited trigger must not produce an endless stream of labs. Prepare
     # missing steam components for the observed powerless lab while Qwen plans.
-    refs = c.observation.get('diagnostics', {}).get('blockers', [])
-    powerless = any(e.get('type') == 'lab' and e.get('status') in
-                    ('no_power', 'not_connected_to_electric_network') for e in refs)
-    if powerless:
+    if powerless and not c.state.get('steam_plant'):
         kit = {'offshore-pump': 1, 'boiler': 1, 'steam-engine': 1, 'small-electric-pole': 4, 'pipe': 6}
         for item, target in kit.items():
             if stock[item] >= target:
@@ -199,9 +222,15 @@ def next_step(c):
     reasons = []
     if missing_credit:
         reasons.append('No live research credit for ' + ', '.join(missing_credit))
-        if not c.observation.get('trigger_craft_available') and any(attempts[k].get('method') != 'associated' for k in missing_credit):
+        if not c.observation.get('trigger_craft_available') and any(attempts[k].get('method') not in ('associated','player') for k in missing_credit):
             reasons.append('One connected Steam follower is needed for an associated craft')
-    if powerless:
+    if c.state.get('steam_plant'):
+        plant=c.state['steam_plant']
+        if plant['status']=='awaiting_load':
+            reasons.append('Steam installation awaits science in lab '+str(plant.get('lab')))
+        elif plant['status'] not in ('verified','completed'):
+            reasons.append('Inspect the partial steam installation before expanding')
+    elif powerless:
         if c.state.get('shore_survey'):
             reasons.append('Shore surveyed. Recheck pump placement, validate steam ports and route poles to a load before building')
         else:

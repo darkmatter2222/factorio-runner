@@ -4,9 +4,11 @@
 
 Use the current planning.prerequisite step when supplied. The controller can execute a
 bounded prerequisite if planning stalls. Check technology credit after a trigger craft.
-If an unowned craft lacked credit, use only the controller's exact associated retry.
-Never repeat it independently or queue a trigger. Report any remaining lock and work on
-power. Recheck a surveyed pump site with live layout geometry before construction.
+Use only the exact controller-proposed craft for a missing trigger. Never retry it
+independently or queue it as research. Report any remaining lock.
+Use the complete surveyed steam installation step exactly. Never guess pump positions
+or build through work_order. When awaiting_load, supply the installed lab and select
+eligible science. Only verified working demand proves operational power.
 After repeated reads choose a grounded skill. Inspect only a specific new missing fact.
 
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,

@@ -106,7 +106,7 @@ class Controller:
         return {'world_id':self.state['world_id'],'tick':self.observation['tick'],'paused':self.state['paused'],
             'playbooks':list(BOOKS),'character':c,'research':self.observation.get('research'),'launch_count':self.observation.get('launch_count'),
             'trigger_attempts':self.state.get('trigger_attempts',{}),'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
-            'diagnostics':self.observation.get('diagnostics'),
+            'diagnostics':self.observation.get('diagnostics'),'steam_plant':self.state.get('steam_plant'),
             'active':None if not active else {k:active.get(k) for k in ('id','name','objective','index','status','reason','reserved')},
             'entities':list(self.state['entities'].values())[-32:],'connections':self.state.get('connections',[])[-64:],'modules':self.observation.get('modules',{}),'notes':self.state['notes'],
             'recent_events':self.state['events'][-6:],'recent_tasks':self.state['history'][-5:]}
@@ -140,7 +140,10 @@ class Controller:
             for tech,record in self.state.get('trigger_attempts',{}).items():
                 if record['recipe']!=args['recipe'] or record.get('credited') is True:continue
                 task=prerequisite or {}
-                if (record.get('method')!='associated' and task.get('method')=='associated' and
+                prior=record.get('method','character')
+                upgrade=(prior=='character' and task.get('method')=='associated' or
+                         prior in ('character','associated') and task.get('method')=='player' and self.observation.get('player_trigger'))
+                if (upgrade and
                     task.get('mode')=='craft-item' and task.get('technology')==tech and
                     task.get('target')==record['item'] and args['count']==1 and
                     self.observation.get('trigger_craft_available')):continue
@@ -165,9 +168,19 @@ class Controller:
             shortages={k:v-stock[k] for k,v in reserved.items() if v>stock[k]}
             if shortages:raise ValueError('Cell material shortages: '+json.dumps(shortages))
         if name in ('build_cell','power_cell','science_cell'):
-            projection=self.client.request('layout',{'entities':[{k:e[k] for k in ('item','position','direction') if k in e} for e in args['entities']]})
             power=name=='power_cell' or any(e['item']=='steam-engine' for e in args['entities'])
+            compact=power and self.observation.get('steam_layout')
+            query={'entities':[{k:e[k] for k in ('item','position','direction') if k in e} for e in args['entities']]}
+            if compact:query['access']=True
+            projection=self.client.request('layout',query)
             validate_layout(projection['nodes'],power=power)
+            if compact:
+                stand=projection.get('stand')
+                if not stand:raise ValueError('No safe shared build position. Select a different shore or a more compact cell.')
+                plan['nodes']=[{'kind':'navigate','position':position(stand)}]+[
+                    n for n in plan['nodes'] if n['kind']!='navigate']
+                if (prerequisite or {}).get('mode')=='steam installation':
+                    plan['steam_installation']=True
             if power:
                 nodes=projection['nodes'];poles=[n for n in nodes if n['type']=='electric-pole']
                 loads=[n for n in nodes if n.get('electric') and n['type'] in ('lab','assembling-machine','mining-drill')]
@@ -309,8 +322,9 @@ class Controller:
             ns['expected']=expected
         args={'recipe':node['recipe'],'count':node['count']}
         task=self.state['active'].get('prerequisite',{})
-        if task.get('mode')=='craft-item' and task.get('method')=='associated' and task['target'] in ns['expected']:
+        if task.get('mode')=='craft-item' and task.get('method') in ('associated','player') and task['target'] in ns['expected']:
             args['trigger_technology']=task['technology']
+            if task['method']=='player':args['player_craft']=True
         result=self._perform('craft',args)
         if result is None:return False
         # Refresh once after queue completion; an idle queue alone is not evidence.
@@ -425,6 +439,28 @@ class Controller:
         else:
             actual=self.client.request('entity',self.resolve(c['entity'])).get('status_name');passed=actual==c['status']
         return {'check':c,'actual':actual,'passed':passed}
+    def _verify_science_load(self,a):
+        plant=self.state.get('steam_plant',{})
+        if a['name']!='research' or plant.get('status')!='awaiting_load':return
+        check={'kind':'power_supply','generator':{'unit_number':plant['generator']},
+               'consumer':{'unit_number':plant['lab']}}
+        tick=self.observation['tick']
+        try:
+            result=self.check(check)
+        except (RuntimeError,OSError,ValueError,KeyError,TypeError) as exc:
+            # Diagnostics must not abandon an already queued technology.
+            a.pop('load_since',None)
+            if not a.get('load_warning'):
+                self.event('load_warning',reason=str(exc)[:240])
+                a['load_warning']=True
+            return
+        if not result['passed'] or tick-a.get('load_sample',tick)>90:a.pop('load_since',None)
+        a['load_sample']=tick
+        if result['passed'] and tick-a.setdefault('load_since',tick)>=120:
+            plant.update(status='verified',verified_tick=tick)
+            self.event('steam_load_verified',**result['actual'])
+            self.public('Lab working on steam power',blocker='')
+
     def finish(self,status,reason=None,evidence=None):
         a=self.state['active']
         task=a.get('prerequisite',{})
@@ -438,6 +474,16 @@ class Controller:
                 self.state.setdefault('trigger_attempts',{})[tech]={
                     'item':task['target'],'crafted_tick':self.observation['tick'],'skill_id':a['id'],
                     'recipe':a['arguments']['recipe'],'method':task.get('method','character'),'credited':None}
+        if a.get('steam_installation') and a['bindings']:
+            plant={'skill_id':a['id'],'status':status,'members':{}}
+            for ref,entity in a['bindings'].items():
+                unit=entity.get('unit_number')
+                if not unit:continue
+                plant['members'][ref]=unit
+                key={'lab':'lab','steam-engine':'generator','boiler':'boiler','offshore-pump':'pump'}.get(entity.get('name'))
+                if key:plant[key]=unit
+            self.state['steam_plant']=plant
+            self.event('steam_installation',**plant)
         if status=='blocked' and a.get('pending'):
             try:
                 job=self.client.request('job')
@@ -476,15 +522,39 @@ class Controller:
                 raise RuntimeError('No observed progress for 90 game seconds; inspect the current prerequisite')
             if self.observation['tick']-a['start_tick']>60*1200:raise RuntimeError('Skill exceeded 20 minutes of game time')
             if a['index']>=len(a['nodes']):
+                self._verify_science_load(a)
                 evidence=[self.check(c) for c in a['checks']]
                 if all(e['passed'] for e in evidence):
                     if any(e['check']['kind']=='power_supply' for e in evidence):
                         since=a.setdefault('verified_since',self.observation['tick'])
                         if self.observation['tick']-since<120:self.save();return
                     self.finish('completed',evidence=evidence)
-                else:a.pop('verified_since',None);self.save()
+                else:
+                    a.pop('verified_since',None)
+                    # Idle lab energy establishes installation, never production.
+                    # End the build phase so the lab can receive science.
+                    if a.get('steam_installation') and not self.observation.get('research'):
+                        supply=next(e['actual'] for e in evidence if e['check']['kind']=='power_supply')
+                        energized=(supply['steam'] and supply['network'] is not None and
+                                   supply['network']==supply['consumer_network'] and supply['consumer_energy']>0)
+                        if not energized:a.pop('energized_since',None)
+                        elif self.observation['tick']-a.setdefault('energized_since',self.observation['tick'])>=120:
+                            self.finish('awaiting_load','Steam and lab energy measured. Working load still needs science.',evidence)
+                            return
+                    self.save()
                 return
             node=a['nodes'][a['index']];ns=a['node_state'];kind=node['kind'];done=False
+            if (a.get('steam_installation') and node.get('operation')=='build' and
+                    not a['bindings'] and not a.get('pending')):
+                # A long walk can outlive the original placement snapshot.
+                # Never do this while reconciling an already issued action.
+                entries=[{k:e[k] for k in ('item','position','direction')} for e in a['arguments']['entities']]
+                live=self.client.request('layout',{'entities':entries})
+                validate_layout(live['nodes'],power=True)
+                stock=inventory_counts(self.observation['character']['inventory'])
+                if any(stock[item]<count for item,count in a['reserved'].items()):
+                    raise ValueError('Steam kit changed during navigation')
+                self.event('steam_preflight_passed',entities=len(entries),position=self.observation['character']['position'])
             if ns.get('reach_recovery'):
                 recovery=ns['reach_recovery']
                 if self._approach({'entity':recovery['entity']},recovery['state']):ns.pop('reach_recovery')

@@ -24,7 +24,7 @@ class BridgeTests(unittest.TestCase):
         l.globals().json_decode=lambda s:l.table_from(json.loads(s),recursive=True)
         l.execute('''
         helpers={table_to_json=json_encode,json_to_table=json_decode}
-        defines={entity_status={no_power=1,no_fuel=2,working=3},direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4,on_pre_player_left_game=5}}
+        defines={entity_status={no_power=1,no_fuel=2,working=3},direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4,on_pre_player_left_game=5,on_cutscene_cancelled=6,on_cutscene_finished=7}}
         events={};remote={add_interface=function(name, methods) api=methods end}
         script={active_mods={base='2.0.72',['factorio-runner']='0.1.0'},on_event=function(id,fn) events[id]=fn end}
         inv={valid=true,get_contents=function() return {{name='iron-plate',count=8}} end}
@@ -620,14 +620,14 @@ class BridgeTests(unittest.TestCase):
         surface.find_non_colliding_position=function(name,p) return p end
         surface.can_place_entity=function(spec)
           assert(spec.position.x<32)
-          return spec.position.x==19.5 and spec.direction==4
+          return spec.name=='character' or (spec.position.x==19.5 and spec.direction==4)
         end
         """)
         args={'item':'offshore-pump','survey':True}
         result=self.call('build_sites',args)['result']
         self.assertEqual(len(result['sites']),1)
         self.assertEqual(result['sites'][0]['direction'],4)
-        self.assertEqual(result['sites'][0]['stand'],{'x':19.5,'y':4.5})
+        self.assertEqual(result['sites'][0]['stand'],{'x':22.5,'y':4.5})
         self.lua.execute("storage.runner.modules={line={bounds={19,4,21,6}}}")
         self.assertFalse(self.call('build_sites',args)['result']['sites'])
         self.assertEqual(self.g.consumed,0)

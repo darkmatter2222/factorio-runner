@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 12
+local REVISION = 13
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -248,6 +248,12 @@ local function update_hud(p)
   p.game_view_settings.show_research_info=true
   p.game_view_settings.show_minimap=true
 end
+local function start_camera(p,c,s)
+  local zoom=s.viewer_zoom[p.index] or 1
+  p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=zoom,
+    waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=zoom}}}
+  s.followers[p.index]=c.unit_number;s.viewer_error=nil
+end
 local function follow_player(p,force)
   local s=state();local c=actor()
   if not p.connected or s.viewer_disabled[p.index] then return end
@@ -256,10 +262,7 @@ local function follow_player(p,force)
   -- Detach the human avatar; the camera returns to spectator, never human control.
   p.set_controller{type=defines.controllers.spectator}
   p.teleport(c.position,c.surface)
-  local zoom=s.viewer_zoom[p.index] or 1
-  p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=zoom,
-    waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=zoom}}}
-  s.followers[p.index]=c.unit_number;s.viewer_error=nil
+  start_camera(p,c,s)
 end
 -- Associate the AI character only for a real trigger craft. The viewer
 -- remains in the cutscene and never gains control of the character.
@@ -280,12 +283,42 @@ local function trigger_viewer(c)
   if not ok then return nil,string.sub(tostring(p),1,200) end
   return p
 end
-local function release_craft_viewer(s)
+local function release_craft_viewer(s,leaving)
   local c=s.character
+  local p=s.player_craft and game.get_player(s.craft_viewer)
+  s.player_craft=nil -- exit_cutscene can immediately raise cancellation
+  if p and p.valid and p.connected then
+    if p.controller_type==defines.controllers.cutscene and p.cutscene_character==c then p.exit_cutscene() end
+    if p.controller_type==defines.controllers.character and p.character==c then
+      p.set_controller{type=defines.controllers.spectator}
+    end
+  end
   if c and c.valid and c.associated_player and c.associated_player.index==s.craft_viewer then
     c.associated_player=nil
   end
   s.craft_viewer=nil
+  if p and p.valid and p.connected and not leaving and c and c.valid and c.health>0
+      and p.controller_type==defines.controllers.spectator and not s.viewer_disabled[p.index] then
+    start_camera(p,c,s)
+  end
+end
+-- Only the runner character may be linked beneath the follower camera.
+-- Finish all controller transitions within this request, before the next tick.
+local function prepare_player_craft(p,c,s)
+  require_before_action(not p.cutscene_character and not p.character,'Viewer already has a character')
+  p.exit_cutscene()
+  s.craft_viewer=p.index;s.player_craft=true
+  local ok,err=pcall(function()
+    assert(p.controller_type==defines.controllers.spectator,'Expected spectator')
+    p.set_controller{type=defines.controllers.character,character=c}
+    assert(p.character==c,'Runner character binding failed')
+    start_camera(p,c,s)
+    assert(p.controller_type==defines.controllers.cutscene and p.cutscene_character==c,'Follower camera binding failed')
+  end)
+  if not ok then
+    release_craft_viewer(s)
+    require_before_action(false,'Player craft unavailable: '..tostring(err))
+  end
 end
 local function viewer_status()
   local s=state();local out={}
@@ -329,11 +362,13 @@ handlers.follow=function(a)
     assert(finite(a.zoom) and a.zoom>=0.25 and a.zoom<=4,'Zoom must be a number from 0.25 to 4')
     s.viewer_zoom[p.index]=a.zoom
   end
-  s.viewer_disabled[p.index]=nil;follow_player(p,true);return viewer_status()
+  s.viewer_disabled[p.index]=nil
+  if s.player_craft and s.craft_viewer==p.index then return viewer_status() end
+  follow_player(p,true);return viewer_status()
 end
 handlers.unfollow=function(a)
   local p=viewer(a);local s=state()
-  if s.craft_viewer==p.index then release_craft_viewer(s) end
+  if s.craft_viewer==p.index then release_craft_viewer(s,true) end
   s.viewer_disabled[p.index]=true;s.followers[p.index]=nil
   if p.controller_type==defines.controllers.cutscene then p.exit_cutscene() end
   p.set_controller{type=defines.controllers.spectator};return viewer_status()
@@ -375,7 +410,7 @@ handlers.observe=function()
   local tech=c.force.current_research
   local follower,warning=trigger_viewer(c)
   return {world_id=s.world_id,tick=game.tick,trigger_craft_available=follower~=nil,
-    trigger_craft_warning=warning,shore_survey=true,character={position=c.position,health=c.health,
+    trigger_craft_warning=warning,shore_survey=true,steam_layout=true,player_trigger=true,character={position=c.position,health=c.health,
     unit_number=c.unit_number,inventory=inventory(c.get_main_inventory()),crafting_queue=c.crafting_queue},
     research=tech and tech.name or nil,research_progress=c.force.research_progress,
     job=s.job and {kind=s.job.kind,status=s.job.status,deadline=s.job.deadline,reason=s.job.reason} or nil,launch_count=#s.launches,modules=s.modules,
@@ -558,6 +593,8 @@ handlers.craft=function(a)
   require_before_action(r and r.enabled,'Recipe unavailable')
   local spec={recipe=a.recipe,count=integer(a.count or 1,1,1000)}
   local s=state()
+  local crafter=c
+  require_before_action(not a.player_craft or a.trigger_technology,'Need a live craft trigger')
   if a.trigger_technology then
     local t=c.force.technologies[a.trigger_technology]
     local tr=t and t.prototype.research_trigger
@@ -582,10 +619,16 @@ handlers.craft=function(a)
     for name,count in pairs(required) do
       require_before_action(c.get_item_count{name=name,quality='normal'}>=count,'Missing trigger ingredient: '..name)
     end
-    c.associated_player=p
-    s.craft_viewer=p.index
+    if a.player_craft then
+      prepare_player_craft(p,c,s)
+      crafter=p
+    else
+      -- Preserve the semantics of outstanding revision 12 receipts.
+      c.associated_player=p
+      s.craft_viewer=p.index
+    end
   end
-  local ok,n=pcall(c.begin_crafting,spec)
+  local ok,n=pcall(function() return crafter.begin_crafting(spec) end)
   if not ok or n==0 then
     if a.trigger_technology then release_craft_viewer(s) end
     if not ok then error(n) end
@@ -626,7 +669,7 @@ handlers.placement=function(a)
   return {can_place=actor().surface.can_place_entity(spec),spec=spec,tick=game.tick}
 end
 -- Survey only. The normal build path still enforces character reach.
-local function survey_shore(c)
+local function survey_shore(c,expanded)
   local sites,seen={},{}
   local function consider(p)
     local key=p.x..','..p.y
@@ -639,10 +682,14 @@ local function survey_shore(c)
     end
     for _,d in ipairs({0,4,8,12}) do
       if c.surface.can_place_entity{name='offshore-pump',position=p,direction=d,force=c.force} then
-        local stand=c.surface.find_non_colliding_position('character',p,3,0.5)
-        if stand and charted(stand) then
-          sites[#sites+1]={position=p,direction=d,stand=stand}
-          return
+        -- The pump tile itself is often walkable until built. Keep the
+        -- character and the pathfinder's arrival margin off the footprint.
+        for _,step in ipairs({{3,0},{-3,0},{0,3},{0,-3},{3,3},{-3,3},{3,-3},{-3,-3}}) do
+          local stand={x=p.x+step[1],y=p.y+step[2]}
+          if charted(stand) and c.surface.can_place_entity{name='character',position=stand,force=c.force} then
+            sites[#sites+1]={position=p,direction=d,stand=stand}
+            return
+          end
         end
       end
     end
@@ -654,7 +701,7 @@ local function survey_shore(c)
       if charted(p) then
         for _,offset in ipairs({{0,-1},{1,0},{0,1},{-1,0}}) do
           consider{x=p.x+0.5+offset[1],y=p.y+0.5+offset[2]}
-          if #sites>=8 then return {tick=game.tick,sites=sites} end
+          if #sites>=(expanded and 48 or 8) then return {tick=game.tick,sites=sites} end
         end
       end
     end
@@ -664,7 +711,7 @@ end
 handlers.build_sites=function(a)
   if a.survey then
     assert(a.item=='offshore-pump','Shore survey supports offshore pumps only')
-    return survey_shore(actor())
+    return survey_shore(actor(),a.expanded)
   end
   local c=actor();local center=pos(a.center or c.position)
   local radius=integer(a.radius or 4,1,8);local found={};local seen={}
@@ -683,6 +730,19 @@ handlers.build_sites=function(a)
 end
 -- Read-only projected geometry. Uses live prototypes, never temporary entities.
 handlers.layout=function(a)
+  if a.candidates then
+    assert(#a.candidates>=1 and #a.candidates<=24,'Provide 1..24 layout candidates')
+    local matches={};local last_error=nil
+    for index,entries in ipairs(a.candidates) do
+      assert(type(entries)=='table' and #entries<=12,'Expected small cell')
+      local ok,result=pcall(handlers.layout,{entities=entries,access=true})
+      if ok and result.stand then
+        matches[#matches+1]={index=index,stand=result.stand,nodes=result.nodes}
+        if #matches>=2 then break end
+      elseif not ok then last_error=tostring(result) end
+    end
+    return {matches=matches,last_error=last_error,tick=game.tick}
+  end
   assert(type(a.entities)=='table' and #a.entities>0 and #a.entities<=24,'Provide 1..24 layout entities')
   local c=actor();local nodes={}
   local function rotate(p,d)
@@ -721,7 +781,29 @@ handlers.layout=function(a)
     n.electric=proto.electric_energy_source_prototype~=nil
     nodes[#nodes+1]=n
   end
-  return {tick=game.tick,nodes=nodes,note='Projected normal-quality cardinal geometry; placement rechecked during execution. Predicted connections require live verification.'}
+  -- A compact installation is built from a single walkable tile. Keep
+  -- clearance for the character and one tile of navigation tolerance.
+  local stand=nil
+  if a.access then
+    for _,node in ipairs(nodes) do if not node.can_place then return {tick=game.tick,nodes=nodes} end end
+    local function safe(p)
+      for _,node in ipairs(nodes) do
+        local b=node.bounds
+        if distance(p,node.position)>math.min(c.build_distance,c.reach_distance)-1 then return false end
+        if p.x>b[1]-1.35 and p.x<b[3]+1.35 and p.y>b[2]-1.35 and p.y<b[4]+1.35 then return false end
+      end
+      return charted(p) and (distance(c.position,p)<0.25 or
+        c.surface.can_place_entity{name='character',position=p,force=c.force})
+    end
+    local origin=nodes[1].position
+    for dx=-8,8 do
+      for dy=-8,8 do
+        local p={x=origin.x+dx,y=origin.y+dy}
+        if (not stand or distance(p,c.position)<distance(stand,c.position)) and safe(p) then stand=p end
+      end
+    end
+  end
+  return {tick=game.tick,nodes=nodes,stand=stand,note='Projected normal-quality cardinal geometry; placement rechecked during execution. Predicted connections require live verification.'}
 end
 handlers.spatial=function(a)
   assert(type(a.entities)=='table' and #a.entities<=64,'Provide at most 64 entity references')
@@ -863,8 +945,8 @@ local argument_names={
  entity='name position unit_number',resources='center radius name',recipes='name query product enabled_only',
  technology='name',job='',modules='',evidence='',viewers='',action_status='id',
  walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks item count',
- craft='recipe count trigger_technology',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
- build_sites='item center radius direction survey',spatial='entities',layout='entities',
+ craft='recipe count trigger_technology player_craft',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
+ build_sites='item center radius direction survey expanded',spatial='entities',layout='entities access candidates',
  transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
  research='technology',rotate='name position unit_number reverse',launch='name position unit_number',cancel='',
  register_module='id purpose bounds entities depends_on ports',checkpoint='',follow='player zoom',unfollow='player',
@@ -922,8 +1004,16 @@ end)
 -- A disconnected player's associated characters would otherwise log off.
 script.on_event(defines.events.on_pre_player_left_game,function(event)
   local s=storage.runner
-  if s and s.craft_viewer==event.player_index then release_craft_viewer(s) end
+  if s and s.craft_viewer==event.player_index then release_craft_viewer(s,true) end
 end)
+local function cutscene_ended(event)
+  local s=storage.runner
+  if s and s.player_craft and s.craft_viewer==event.player_index then
+    release_craft_viewer(s,true)
+  end
+end
+script.on_event(defines.events.on_cutscene_cancelled,cutscene_ended)
+script.on_event(defines.events.on_cutscene_finished,cutscene_ended)
 script.on_event(defines.events.on_tick,function()
   if not storage.runner then return end
   local s=state();local c=s.character

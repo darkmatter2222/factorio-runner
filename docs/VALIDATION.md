@@ -1,3 +1,18 @@
+# Revision 13 shoreline and research regression
+
+Run `python -m unittest discover -s tests -v` with test extras. The steam tests
+project all four directions, both mirrors and three pipe lengths with simulated
+prototypes through the real Lua bridge. They also exercise an occupied pump tile,
+placement changes after planning, one shared build position, fuel transfer, partial
+science stock, restart, working demand, camera restoration and disconnect cleanup.
+
+An offline replay used copied controller state, recorded inventory and captured
+217 recipes and 196 technologies. With simulated terrain, machinery and an
+inspection-only planner, the controller built five entities, transferred fuel,
+reported an idle lab as awaiting load and attempted one native lab craft.
+The simulation deliberately withheld research credit. Live terrain, Steam camera
+behavior, trigger credit, production and a rocket still require engine validation.
+
 # Revision 11 follower and recovery checks
 
 Run `python -m unittest discover -s tests -v` with the test extras installed.
@@ -13,7 +28,7 @@ it attempted one associated lab craft, reported the lock and navigated to the su
 point. No private logs or save data are needed by the regression suite.
 
 For live verification, stop the player, close the viewer, pull main, run
-`python runner.py restart` and check for bridge revision 11. Start `play.cmd`.
+`python runner.py restart` and check for bridge revision 13. Start `play.cmd`.
 Check the windowed muted camera, readable panel, live character movement and
 the trigger outcome. Only `TRIGGER VERIFIED` confirms the research. Steam,
 live Qwen, native trigger credit, a real power plant and a rocket still need a live run.

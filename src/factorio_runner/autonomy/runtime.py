@@ -180,6 +180,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             else:
                 try:
                     same=task and task.get('step')=={'name':decision['name'],'arguments':decision['arguments']}
+                    if task and task.get('mode')=='steam installation' and decision['name'] in ('power_cell','build_cell','science_cell') and not same:
+                        raise ValueError('Use the exact surveyed steam step. A modified layout has no reserved work position.')
                     if task and task.get('mode')=='craft-item' and decision['name']=='craft':
                         if decision['arguments']['recipe']==task['target'] and not same:
                             raise ValueError('Finish the verified trigger prerequisites first and craft only the requested count')
@@ -219,6 +221,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                         item=next((args[k] for k in ('resource','product','recipe','item') if k in args),current['target'])
                         objective=f"{step['name'].capitalize()} {args.get('count',1)} {item} for {current['target']}"
                         if current['mode']=='shore survey':objective='Survey a charted pump site for steam power'
+                        if current['mode']=='steam installation':objective='Build and fuel a verified shoreline steam layout'
+                        if current['mode']=='lab science':objective='Supply and research '+current['target']
                         controller.submit(step['name'],step['arguments'],objective,prerequisite=current)
                         controller.event('prerequisite_started',source='controller',**current)
                         last_query={};reads=0;errors=0;inspection_counts={};planning_stalls=0
