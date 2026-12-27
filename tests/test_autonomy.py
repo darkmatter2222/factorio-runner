@@ -172,7 +172,16 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'failed twice'):self.c.submit('navigate',args,'Move again')
     def test_short_transfer_fails_instead_of_claiming_success(self):
         self.game.entities[20]={'name':'stone-furnace','unit_number':20,'position':{'x':2,'y':0},'inventories':[{'name':'fuel','items':{}},{'name':'crafter_input','items':{}},{'name':'crafter_output','items':{}}]}
-        self.c.submit('supply',{'unit_number':20,'inventory':'fuel','item':'coal','count':100},'Supply')
+        args={'unit_number':20,'inventory':'fuel','item':'coal','count':100}
+        with self.assertRaisesRegex(ValueError,'carrying 20'):
+            self.c.submit('supply',args,'Supply')
+        self.assertFalse(self.c.state['active'])
+        self.assertFalse(any(op in ('walk','approach','transfer') for op,_,_ in self.game.calls))
+        # Preserve coverage for a real short receipt after a valid preflight.
+        self.game.inventory['coal']=100
+        self.c.tick()
+        self.c.submit('supply',args,'Supply')
+        self.game.inventory['coal']=20
         row=self.drive();self.assertEqual(row['status'],'blocked');self.assertIn('Short transfer',row['reason'])
     def test_stall_blocks_and_preserves_result(self):
         self.c.submit('research',{'technology':'automation'},'Research')

@@ -20,6 +20,10 @@ Prefer reusable skills and multi-action work orders. Check costs and reserve mat
 While a skill is active you may inspect to prepare its successor, but a proposed next skill must wait for completion and fresh validation.
 If last_query contains model_error.validation_errors, correct those exact schema errors on your next call. Do not repeat the invalid shape.
 Known defects/rejected plans must not be retried unchanged. Respond with one concise public_status and one decision.
+Use exactly the decide function with four top-level fields: kind, name, arguments, public_status. Put every action parameter inside arguments.
+planning.crafting.direct_crafts lists recipe names and maximum craft counts from observed direct inputs. missing_for_one gives deficits.
+Never propose locked_by_trigger recipes, or supply items missing from current inventory. Prefer the offered preparation step while waiting for credit.
+Inspect resources with {name,radius?,center?}. Only gather uses {resource,position,count}. Use live nearest tile positions verbatim.
 Inspect names: observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
 Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
 Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
@@ -134,7 +138,10 @@ class Model:
     def decide(self,goal,context):
         tool=copy.deepcopy(DECISION)
         require_skill=context.get('planning',{}).get('require_skill',False)
-        if require_skill:tool['function']['parameters']['properties']['kind']['enum']=['skill']
+        if require_skill:
+            fields=tool['function']['parameters']['properties']
+            fields['kind']['enum']=['skill']
+            fields['name']['enum']=sorted(CATALOG)
         instruction='\nExecution recovery mode: kind MUST be skill. Choose a grounded suggested skill or another verified executable skill, not inspect/note.' if require_skill else ''
         suggestions=context.get('planning',{}).get('suggested_skills',[])
         example=EXAMPLE if not require_skill else None

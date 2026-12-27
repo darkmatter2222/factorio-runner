@@ -7,8 +7,10 @@ bounded prerequisite if planning stalls. Check technology credit after a trigger
 Use only the exact controller-proposed craft for a missing trigger. Never retry it
 independently or queue it as research. Report any remaining lock.
 Use the complete surveyed steam installation step exactly. Never guess pump positions
-or build through work_order. When awaiting_load, supply the installed lab and select
-eligible science. Only verified working demand proves operational power.
+or build through work_order. Check planning.crafting for direct craft limits,
+missing inputs and locked recipes. Only supply packs actually in inventory.
+While awaiting_load, prepare the offered ingredients until science is unlocked,
+then supply the installed lab and select eligible science. Only verified working demand proves operational power.
 After repeated reads choose a grounded skill. Inspect only a specific new missing fact.
 
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,

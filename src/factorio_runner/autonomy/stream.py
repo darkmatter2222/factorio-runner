@@ -83,6 +83,10 @@ def describe(e):
         return GOOD, 'RECOVERED', 'Follower check working again'
     if kind == 'skill_started':
         return BUSY, words(e['name']).upper(), e.get('objective') or 'Starting work'
+    if kind == 'model_error' and isinstance(e.get('error'),dict) and e['error'].get('validation_errors') and e.get('retry_seconds'):
+        return BUSY, 'REPLANNING', f"Retrying model in {e['retry_seconds']}s"
+    if kind == 'resource_retargeted':
+        return BUSY, 'RETARGET', f"Moving to fresh {words(e['resource'])} / {e['remaining']} needed"
     if kind == 'action_started':
         op = e['operation']
         verb = VERBS.get(op, words(op).capitalize())

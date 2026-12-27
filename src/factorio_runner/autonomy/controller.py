@@ -14,6 +14,7 @@ from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
 from .skills import compile_skill,position
 from .knowledge import read_playbook,technology_frontier,BOOKS
+from .preflight import ORES, check_transfer, craft_cost, inspection_args, ore_target
 from .layout import validate_layout,electric_route
 from .working_memory import bounded,remember_inspection,memory_context,inspection_key
 
@@ -24,6 +25,7 @@ class Controller:
     def __init__(self,client,root,emit=None,run_id=None):
         self.client=client;self.root=Path(root);self.path=self.root/'runtime/controller-state.json'
         self.emit_callback=emit or (lambda event:None)
+        self.craft_options={}
         hello=client.request('hello')
         self.state=json.loads(self.path.read_text()) if self.path.exists() else {'world_id':hello['world_id'],'min_tick':hello['tick'],
             'paused':False,'active':None,'history':[],'notes':{},'entities':{},'connections':[],'events':[],'revision':0}
@@ -67,6 +69,7 @@ class Controller:
             for child in value:self.record_entities(child)
         while len(self.state['entities'])>512:self.state['entities'].pop(next(iter(self.state['entities'])))
     def inspect(self,name,args):
+        args=inspection_args(name,args)
         if name=='playbook':
             result=read_playbook(self.root,args['name'])
         elif name=='technology_frontier':
@@ -123,6 +126,12 @@ class Controller:
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
         reserved={}
+        if name in ('supply','collect'):
+            check_transfer(self,name,args)
+        if name=='gather' and args['resource'] in ORES:
+            if args.get('item',args['resource'])!=args['resource']:
+                raise ValueError('Gather item must match the requested ore')
+            self._refresh_ore(plan,plan['nodes'][1],args['count'])
         if name=='work_order':
             for action in args['actions']:
                 if action['operation']!='craft':continue
@@ -130,6 +139,14 @@ class Controller:
                 if 'trigger_technology' in craft or any(t['recipe']==craft.get('recipe') and t.get('credited') is not True
                         for t in self.state.get('trigger_attempts',{}).values()):
                     raise ValueError('Trigger recovery requires a controller-verified craft skill')
+        if name in ('work_order','build_cell','science_cell','power_cell'):
+            # Reject disabled recipes before the first walk or placement.
+            names={n['arguments'].get('recipe') for n in plan['nodes']
+                   if n.get('operation') in ('craft','set_recipe')}
+            if names:
+                enabled={r['name'] for r in self.client.request('recipes',{'enabled_only':True}) if r['enabled']}
+                if not names<=enabled:
+                    raise ValueError('Disabled or unknown recipes in plan: '+', '.join(sorted(map(str,names-enabled))))
         if name=='research':
             live=self.client.request('technology',{'name':args['technology']})
             if len(live)!=1 or live[0].get('name')!=args['technology']:
@@ -153,12 +170,12 @@ class Controller:
                 raise ValueError('Trigger craft already completed without verified credit. Use a different prerequisite.')
             recipes=self.client.request('recipes',{'name':args['recipe']})
             if len(recipes)!=1 or recipes[0]['name']!=args['recipe'] or not recipes[0]['enabled']:
-                raise ValueError('Recipe unavailable. Check live unlocks before crafting.')
+                raise ValueError(f"Recipe {args['recipe']} is disabled or unknown. Use planning.crafting.direct_crafts.")
             recipe=recipes[0]
             if recipe.get('categories') and 'crafting' not in recipe['categories']:
                 raise ValueError('Use a machine for this recipe')
             if recipe.get('ingredients') and 'categories' in recipe:
-                need={i['name']:i['amount']*args['count'] for i in recipe['ingredients']}
+                need={item:n*args['count'] for item,n in craft_cost(recipe).items()}
                 self._require_materials(name,args,need)
         if name=='smelt':
             _,reserved=self._smelt_plan(plan['nodes'][-1])
@@ -268,11 +285,18 @@ class Controller:
         return False  # Verify actual arrival on next observation.
     def _approach(self,node,ns):
         ref=self.resolve(node['entity']);pending=self.state['active'].get('pending')
-        if 'travel' not in ns:
+        here=self.observation['character']['position']
+        if 'travel' in ns and not pending:
+            at=ns['travel']['position']
+            if math.hypot(here['x']-at['x'],here['y']-at['y'])<=64:
+                ns.pop('travel');ns.pop('travel_state')
+        if 'travel' not in ns and not pending:
             entity=self.client.request('entity',ref);self.record_entities(entity)
-            here=self.observation['character']['position'];at=entity['position']
-            if math.dist((here['x'],here['y']),(at['x'],at['y']))>64:
-                ns['travel']={'position':{'x':at['x']+3,'y':at['y']+3}};ns['travel_state']={}
+            at=entity['position']
+            # Long travel uses 48-tile waypoints only. Hand off the final leg
+            # to Factorio's reachable candidates instead of a fixed +3,+3 tile.
+            if math.hypot(here['x']-at['x'],here['y']-at['y'])>64:
+                ns['travel']={'position':dict(at)};ns['travel_state']={}
         if 'travel' in ns:
             if self._navigate(ns['travel'],ns['travel_state']):ns.pop('travel');ns.pop('travel_state')
             return False
@@ -295,12 +319,28 @@ class Controller:
         if ns['reach_retries']>2:raise RuntimeError('Interaction reach rejected after two verified reposition attempts')
         ns['reach_recovery']={'entity':entity,'state':{}}
         self.event('interaction_recovery',attempt=ns['reach_retries'],failed_action_id=result['failed_action_id'],reason='out_of_reach')
+    def _refresh_ore(self,plan,node,remaining):
+        before=node['position']
+        after=ore_target(self.client,node['resource'],before,remaining)
+        if before==after:return False
+        node['position']=dict(after)
+        plan['nodes'][0]['entity']['position']=dict(after)
+        self.event('resource_retargeted',resource=node['resource'],previous=before,position=after,remaining=remaining)
+        return True
     def _gather(self,node,ns):
         stock=inventory_counts(self.observation['character']['inventory'])
         ns.setdefault('target_count',stock[node['item']]+node['count'])
         if stock[node['item']]>=ns['target_count'] and not self.state['active'].get('pending'):return True
         if ns.get('batches',0)>=12:raise RuntimeError('Gather budget exhausted before requested inventory delta')
-        ns.setdefault('batch_count',min(500,ns['target_count']-stock[node['item']]))
+        remaining=ns['target_count']-stock[node['item']]
+        active=self.state['active']
+        if not active.get('pending') and node['resource'] in ORES:
+            if self._refresh_ore(active,node,remaining):
+                ns['retargets']=ns.get('retargets',0)+1
+                if ns['retargets']>12:raise RuntimeError('Resource patch changed too often. Survey again.')
+                ns['reach_recovery']={'entity':{'name':node['resource'],'position':node['position']},'state':{}}
+                return False
+        ns.setdefault('batch_count',min(500,remaining))
         mine_args={'name':node['resource'],'position':node['position'],'ticks':600,'item':node['item'],'count':ns['batch_count']}
         pending=self.state['active'].get('pending')
         if pending and pending['operation']=='mine':mine_args=pending['arguments']

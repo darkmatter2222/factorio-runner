@@ -11,6 +11,7 @@ from ..locking import file_lock
 from ..client import Client
 from ..lifecycle import start
 from .controller import Controller
+from .preflight import inspection_args
 from .prerequisites import next_step
 from .model import Model,DecisionError
 from .diagnostics import RunLog,safe_endpoint
@@ -142,6 +143,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             raise ValueError('Recovery decision must select an executable skill from supplied evidence; repeated inspection is not progress')
                         if decision['kind']=='inspect':
                             reads+=1
+                            decision['arguments']=inspection_args(decision['name'],decision['arguments'])
                             key=inspection_key(decision['name'],decision['arguments'])
                             inspection_counts[key]=inspection_counts.get(key,0)+1
                             if not active and inspection_counts[key]>2:
@@ -250,6 +252,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 context['planning']={'prerequisite':task,'reads_since_action':reads,'reads_remaining':0 if require_skill else remaining_reads(),
                     'require_skill':require_skill,'suggested_skills':suggestions,
                     'instruction':'Choose a skill supported by current evidence' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
+                if assist and not active and controller.craft_options:
+                    context['planning']['crafting']=controller.craft_options
                 worker.request(goal,context,{'active':active['id'] if active else None,'require_skill':require_skill})
                 if active:prefetched=active['id']
         if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:

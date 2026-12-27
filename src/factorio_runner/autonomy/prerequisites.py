@@ -6,6 +6,7 @@ import json
 from ..factory_plan import inventory_counts, material_plan
 from ..rcon import BridgeRejected
 from .knowledge import technology_frontier
+from .preflight import craft_options
 from .steam import find_installation, science_handoff
 
 
@@ -26,9 +27,9 @@ def distance(origin, ref):
 def gather(c, item, count):
     if item not in ('iron-ore', 'copper-ore', 'coal', 'stone'):
         return None
-    groups = c.client.request('resources', {'name': item, 'radius': 512})['resources']
+    groups = c.client.request('resources', {'name': item, 'radius': 512})['resources'] or {}
     tiles = groups.get(item, {}).get('nearest', [])
-    for tile in tiles:
+    for tile in sorted(tiles, key=lambda t: t.get('amount',0) < min(count,12)):
         if tile.get('name') == item and tile.get('amount', 0) > 0:
             step = candidate('gather', resource=item, position=tile['position'],
                              count=min(count, tile['amount'], 12))
@@ -117,6 +118,7 @@ def material_step(c, recipes, stock, item, target):
 
 def next_step(c):
     """Recompute after every skill. Only the controller can submit a mutation."""
+    c.craft_options={}
     char = c.observation['character']
     if char.get('crafting_queue') or (c.observation.get('job') or {}).get('status') == 'running':
         return {'reason': 'Character is busy'}
@@ -143,6 +145,11 @@ def next_step(c):
     if not ready:
         return {'reason': 'No ready rocket prerequisite', 'remaining': frontier['remaining_count']}
     recipes = c.client.request('recipes')
+    c.craft_options=craft_options(recipes,stock,c.state.get('trigger_attempts',{}),c.observation['tick'])
+    disabled={r['name'] for r in recipes if not r.get('enabled')}
+    c.craft_options['locked_by_trigger']={effect['recipe']:t['name'] for t in technologies
+        if not t.get('researched') and t.get('trigger') and t['name'] in c.state.get('trigger_attempts',{})
+        for effect in t.get('effects',[]) if effect.get('type')=='unlock-recipe' and effect.get('recipe') in disabled}
     refs = c.observation.get('diagnostics', {}).get('blockers', [])
     powerless = any(e.get('type') == 'lab' and e.get('status') in
                     ('no_power', 'not_connected_to_electric_network') for e in refs)
@@ -219,6 +226,21 @@ def next_step(c):
                         return {'target':'offshore-pump', 'mode':'shore survey', 'site':found, 'step':step}
     attempts = c.state.get('trigger_attempts', {})
     missing_credit = [t['name'] for t in ready if attempts.get(t['name'], {}).get('credited') is False]
+    # Prepare only the inputs for a small first batch while a verified
+    # production trigger is still locked. Never queue its disabled recipe.
+    if missing_credit and (c.state.get('steam_plant') or {}).get('status')=='awaiting_load':
+        locked=c.craft_options['locked_by_trigger']
+        for r in recipes:
+            if r['name'] not in locked or locked[r['name']] not in missing_credit or not r['name'].endswith('-science-pack'):
+                continue
+            for ing in r.get('ingredients',[]):
+                if ing.get('type','item')!='item':continue
+                target=ing['amount']*10
+                if stock[ing['name']]>=target:continue
+                step=material_step(c,recipes,stock,ing['name'],target)
+                if step and not failed(c,step):
+                    return {'mode':'science preparation','target':ing['name'],'step':step,
+                            'waiting_for':locked[r['name']]}
     reasons = []
     if missing_credit:
         reasons.append('No live research credit for ' + ', '.join(missing_credit))

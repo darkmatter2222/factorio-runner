@@ -113,6 +113,23 @@ submitting it through the normal controller, with the same ownership checks,
 action IDs, cancellation and receipt handling. A model transport failure never
 authorizes an action.
 
+Qwen receives a dated `planning.crafting` snapshot when the rocket planner reads
+the recipe catalog. It shows direct-input batch limits, missing ingredients for
+one craft, reserved trigger recipes and disabled recipes tied to attempted triggers.
+`partial` flags a shortened list. Submission checks the selected recipe again.
+When a lab craft has no research credit and the steam plant awaits a load, the
+controller can prepare available inputs for up to ten packs. It never treats
+a crafted lab as an unlock. Further research still depends on live credit.
+
+Before travel, supply checks the carried count and selected machine inventory.
+Collection checks available stock at the source. Receipts still verify the actual
+transfer. For iron ore, copper ore, coal and stone, a stale or insufficient tile
+can be replaced with a charted tile of the same resource within 12 tiles.
+`RETARGET` reports a change. Each batch checks remaining demand and uses
+the normal reach and receipt checks. A path can still fail due to terrain.
+Use `resources` with `name`, `center` and `radius`. A lone `resource` filter
+is accepted as an alias for `name`.
+
 The supported tasks include preparing a single craft-item trigger, a first batch
 of science packs, and missing steam components for a known unpowered lab.
 The controller can gather charted solids, use compatible runner furnaces outside
