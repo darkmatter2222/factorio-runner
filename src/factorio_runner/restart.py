@@ -102,26 +102,33 @@ def checkpoint(client,root,timeout=45):
     raise RuntimeError('Named checkpoint completion was not confirmed; server left running, nothing deleted')
 
 
+def stop_for_checkpoint(root,cfg,emit):
+    """Caller holds the controller and startup locks."""
+    saved=None
+    if reachable(cfg):
+        metadata=root/'runtime/server-process.json'
+        if not metadata.exists():raise RuntimeError('No recorded server PID; refusing to stop an unowned process')
+        pid=json.loads(metadata.read_text())['pid'];identity=owned_process(root,cfg,pid)
+        client=Client(root,controller=True)
+        # Bypass only the new-code revision gate, not world or version identity.
+        hello=client.rcon.call({'op':'hello','args':{},'world_id':cfg['world_id']})
+        if hello.get('world_id')!=cfg['world_id'] or hello.get('protocol')!=1 or hello.get('game_version')!=cfg['game_version']:
+            raise RuntimeError('Live server identity/version mismatch; nothing stopped')
+        emit({'event':'restart_checkpoint','pid':pid,'old_bridge_revision':hello.get('bridge_revision')})
+        saved=checkpoint(client,root)
+        emit({'event':'restart_checkpoint_saved','save':str(saved)})
+        terminate_owned(root,cfg,identity)
+        if reachable(cfg):raise RuntimeError('Server endpoint remains occupied; refusing replacement')
+        emit({'event':'restart_server_stopped','pid':pid})
+    return saved
+
+
 def restart(root=ROOT,emit=None):
     root=Path(root).resolve();emit=emit or (lambda event:None);cfg=load(root)
     with file_lock(root/'runtime/controller.guard'):
         saved=None
         with start_lock(root):
-            if reachable(cfg):
-                metadata=root/'runtime/server-process.json'
-                if not metadata.exists():raise RuntimeError('No recorded server PID; refusing to stop an unowned process')
-                pid=json.loads(metadata.read_text())['pid'];identity=owned_process(root,cfg,pid)
-                client=Client(root,controller=True)
-                # Bypass only the new-code revision gate, not world or version identity.
-                hello=client.rcon.call({'op':'hello','args':{},'world_id':cfg['world_id']})
-                if hello.get('world_id')!=cfg['world_id'] or hello.get('protocol')!=1 or hello.get('game_version')!=cfg['game_version']:
-                    raise RuntimeError('Live server identity/version mismatch; nothing stopped')
-                emit({'event':'restart_checkpoint','pid':pid,'old_bridge_revision':hello.get('bridge_revision')})
-                saved=checkpoint(client,root)
-                emit({'event':'restart_checkpoint_saved','save':str(saved)})
-                terminate_owned(root,cfg,identity)
-                if reachable(cfg):raise RuntimeError('Server endpoint remains occupied; refusing replacement')
-                emit({'event':'restart_server_stopped','pid':pid})
+            saved=stop_for_checkpoint(root,cfg,emit)
         result=start(root,watch=False,controller=True,save_path=saved)
         emit({'event':'restart_ready','state':result['state'],'bridge_revision':result['hello']['bridge_revision']})
         return {**result,'checkpoint':str(saved) if saved else None,'next':'Close the old Factorio viewer, then run play.cmd to reopen it and resume'}

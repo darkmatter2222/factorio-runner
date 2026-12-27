@@ -12,7 +12,7 @@ from ..config import write_json
 from ..rcon import BridgeRejected
 from ..factory_plan import inventory_counts,material_plan
 from ..feedback import changes
-from .factory import ASSEMBLER, DRILL, POLE, PRODUCTS, RED, GREEN, batch_inputs, registration, verify_cell
+from .factory import ASSEMBLER, DRILL, POLE, AUTOMATED, RED, GREEN, batch_inputs, registration, verify_cell
 from .skills import compile_skill,position
 from .steam import live_part, powered, research_ready
 from .knowledge import read_playbook,technology_frontier,BOOKS
@@ -72,7 +72,10 @@ class Controller:
         while len(self.state['entities'])>512:self.state['entities'].pop(next(iter(self.state['entities'])))
     def inspect(self,name,args):
         args=inspection_args(name,args)
-        if name=='playbook':
+        if name=='campaign':
+            from .campaign import audit
+            result=audit(self.client.request('technology'),self.client.request('recipes'),self.observation)
+        elif name=='playbook':
             result=read_playbook(self.root,args['name'])
         elif name=='technology_frontier':
             result=technology_frontier(self.client.request('technology'),args.get('target','rocket-silo'))
@@ -115,7 +118,7 @@ class Controller:
             'playbooks':list(BOOKS),'character':c,'research':self.observation.get('research'),'launch_count':self.observation.get('launch_count'),
             'trigger_attempts':self.state.get('trigger_attempts',{}),'blocker':self._blocker_context(),'inspection_memory':bounded(memory_context(self.state),9500),
             'diagnostics':self.observation.get('diagnostics'),'steam_plant':self.state.get('steam_plant'),
-            'factory_cells':self.state.get('factory_cells',{}),
+            'rates':self.state.get('rates',{}),'factory_cells':self.state.get('factory_cells',{}),'production_units':self.state.get('production_units',{}),
             'active':None if not active else {k:active.get(k) for k in ('id','name','objective','index','status','reason','reserved')},
             'entities':list(self.state['entities'].values())[-32:],'connections':self.state.get('connections',[])[-64:],'modules':self.observation.get('modules',{}),'notes':self.state['notes'],
             'recent_events':self.state['events'][-6:],'recent_tasks':self.state['history'][-5:]}
@@ -142,7 +145,7 @@ class Controller:
             kit=(name=='craft' and product not in (RED,GREEN)
                  and (prerequisite or {}).get('bootstrap') in (ASSEMBLER,DRILL,POLE)
                  and prerequisite.get('step')=={'name':name,'arguments':args})
-            if product in cells or (product in PRODUCTS and getattr(self,'assembly_ready',False) and not kit):
+            if product in cells or (product in AUTOMATED and getattr(self,'assembly_ready',False) and not kit):
                 raise ValueError('Use factory production for '+str(product)+' instead of handcrafting')
         if name=='run_batch':
             unit=args['unit_number']
@@ -185,6 +188,10 @@ class Controller:
                 enabled={r['name'] for r in self.client.request('recipes',{'enabled_only':True}) if r['enabled']}
                 if not names<=enabled:
                     raise ValueError('Disabled or unknown recipes in plan: '+', '.join(sorted(map(str,names-enabled))))
+        if name=='launch':
+            silo=self.client.request('entity',{'unit_number':args['unit_number']})
+            if silo.get('name')!='rocket-silo' or silo.get('status_name')!='waiting_to_launch_rocket':
+                raise ValueError('Await live silo readiness before launch')
         if name=='research':
             live=self.client.request('technology',{'name':args['technology']})
             if len(live)!=1 or live[0].get('name')!=args['technology']:
@@ -298,6 +305,8 @@ class Controller:
             self.record_entities(p['receipt']);self.save()
             if operation=='craft':self.observation=self.client.request('observe')
         receipt=p['receipt']
+        if operation=='set_recipe' and receipt.get('committed') and args.get('unit_number'):
+            self.state.setdefault('production_units',{})[args['recipe']]=args['unit_number']
         if not p.get('logged'):
             self.event('action_acknowledged',action_id=p['id'],operation=operation,
                        result={k:receipt[k] for k in ('status','moved','queued','partial','committed','already_in_reach') if k in receipt})
@@ -531,7 +540,11 @@ class Controller:
                 raise ValueError('Check machine outlet, power and recipe for '+c['cell'])
         elif kind=='inventory':actual=inventory_counts(obs['character']['inventory'])[c['item']];passed=actual>=c['minimum']
         elif kind=='production':actual=obs.get('production',{}).get(c['item'],0)-baseline.get('production',{}).get(c['item'],0);passed=actual>=c['delta']
-        elif kind=='launches':actual=len(self.client.request('evidence')['launches'])-baseline.get('launch_count',0);passed=actual>=c['delta']
+        elif kind=='launches':
+            launches=self.client.request('evidence')['launches'] or []
+            unit=self.state['active']['arguments'].get('unit_number')
+            actual=sum(1 for event in launches[baseline.get('launch_count',0):] if not unit or event.get('silo')==unit)
+            passed=actual>=c['delta']
         elif kind=='power_supply':
             generator=self.client.request('entity',self.resolve(c['generator']))
             consumer=self.client.request('entity',self.resolve(c['consumer']))
@@ -585,7 +598,13 @@ class Controller:
                 self.state.setdefault('trigger_attempts',{})[tech]={
                     'item':task['target'],'crafted_tick':self.observation['tick'],'skill_id':a['id'],
                     'recipe':a['arguments']['recipe'],'method':task.get('method','character'),'credited':None}
-        if task.get('cell') and a['bindings']:
+        for ref,bound in a['bindings'].items():
+            if not bound.get('unit_number'):continue
+            if bound.get('name')=='rocket-silo':
+                self.state.setdefault('production_units',{})['rocket-part']=bound['unit_number']
+            if bound.get('name')=='pumpjack':
+                self.state.setdefault('production_units',{})['crude-oil']=bound['unit_number']
+        if task.get('cell') and task['cell']!='rocket-silo' and a['bindings']:
             units=[a['bindings']['cell'+str(i)]['unit_number'] for i in range(len(a['bindings']))]
             self.state.setdefault('factory_cells',{})[task['cell']]=units
             self.event('factory_installation',product=task['cell'],units=units,status=status)

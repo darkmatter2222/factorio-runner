@@ -7,6 +7,7 @@ Output must be observed at that exact machine before it counts as supply.
 from collections import Counter
 
 from ..factory_plan import inventory_counts, material_plan
+from .campaign import SILO, operate
 from .layout import VECTORS, validate_layout
 from .steam import contents, live_part, powered
 
@@ -26,6 +27,21 @@ PRODUCTS = (
     "inserter",
     GREEN,
 )
+AUTOMATED = PRODUCTS + (
+    "advanced-circuit",
+    "engine-unit",
+    "pipe",
+    "chemical-science-pack",
+    "rail",
+    "iron-stick",
+    "electric-furnace",
+    "productivity-module",
+    "production-science-pack",
+    "utility-science-pack",
+    "flying-robot-frame",
+    "low-density-structure",
+)
+SECONDARY = {"steel-plate": "iron-plate", "stone-brick": "stone"}
 LINES = {"iron": IRON, "fuel": "coal", "copper": COPPER, "iron-2": IRON}
 
 
@@ -61,9 +77,7 @@ def assembly_layouts(poles):
                 px, py = x + 6 * dx * extend, y + 6 * dy * extend
                 extra = [part(POLE, px, py)] if extend else []
                 for offset in (0, 2, -2, 1, -1):
-                    yield extra + [
-                        part(ASSEMBLER, px + 3 * dx + dy * offset, py + 3 * dy - dx * offset)
-                    ]
+                    yield extra + [part(ASSEMBLER, px + 3 * dx + dy * offset, py + 3 * dy - dx * offset)]
 
 
 def projected(c, layouts):
@@ -89,9 +103,7 @@ def step(name, **args):
 
 
 def task(target, action, **extra):
-    return dict(
-        mode="factory", target=target, step=action, automatic=True, reserve_inputs=True, **extra
-    )
+    return dict(mode="factory", target=target, step=action, automatic=True, reserve_inputs=True, **extra)
 
 
 def issue(reason):
@@ -113,10 +125,16 @@ def verify_cell(key, members, network=None):
     if key in LINES:
         receiver, drill = members
         target = drill.get("drop_target") or {}
-        return bool(
-            receiver.get("unit_number") and target.get("unit_number") == receiver["unit_number"]
-        )
+        return bool(receiver.get("unit_number") and target.get("unit_number") == receiver["unit_number"])
     machine = members[-1]
+    if key in SECONDARY:
+        return machine.get("name") == FURNACE and contents(machine, "fuel") is not None
+    if key == SILO:
+        return (
+            machine.get("name") == SILO
+            and machine.get("electric_network_id") == network
+            and powered(machine)
+        )
     return (
         machine.get("recipe") == key
         and powered(machine)
@@ -127,12 +145,12 @@ def verify_cell(key, members, network=None):
 def batch_inputs(recipe, count, machine):
     if (
         not recipe["enabled"]
-        or recipe["name"] not in PRODUCTS
+        or recipe["name"] not in AUTOMATED
         or machine.get("recipe") != recipe["name"]
         or not powered(machine)
         or machine.get("force") != "player"
         or machine.get("name") != ASSEMBLER
-        or "crafting" not in recipe["categories"]
+        or not set(recipe["categories"]).intersection(("crafting", "advanced-crafting"))
         or len(recipe["products"]) != 1
         or recipe["products"][0]["name"] != recipe["name"]
         or any(i.get("type", "item") != "item" for i in recipe["ingredients"])
@@ -155,9 +173,7 @@ def batch_inputs(recipe, count, machine):
 
 
 def patch(c, ore):
-    group = (c.client.request("resources", {"name": ore, "radius": 512})["resources"] or {}).get(
-        ore, {}
-    )
+    group = (c.client.request("resources", {"name": ore, "radius": 512})["resources"] or {}).get(ore, {})
     nearest = group.get("nearest") or []
     if not nearest:
         return []
@@ -216,6 +232,7 @@ class Factory:
         self.failed, self.gather, self.manual = failed, gather, manual
         self.cells = c.state.get("factory_cells", {})
         self.machines = {}
+        self.secondary = {}
         self.lines = {}
         self.poles = []
         self.network = None
@@ -232,7 +249,11 @@ class Factory:
         if not ids:
             return
         refs = [{"unit_number": u} for u in dict.fromkeys(ids)]
-        nodes = self.c.client.request("spatial", {"entities": refs})["nodes"]
+        nodes = [
+            node
+            for i in range(0, len(refs), 24)
+            for node in self.c.client.request("spatial", {"entities": refs[i : i + 24]})["nodes"]
+        ]
         parts = {e["unit_number"]: e for e in nodes if e.get("force") == "player"}
         if self.network is not None:
             self.poles = [
@@ -247,12 +268,16 @@ class Factory:
                 if key in LINES
                 else ([POLE] if len(group) == 2 else []) + [ASSEMBLER]
             )
+            if key in SECONDARY:
+                expected = [FURNACE]
             if [e and e["name"] for e in group] != expected:
                 return issue("Inspect partial installation for " + key + " before rebuilding")
             if not verify_cell(key, group, self.network):
                 return issue("Inspect live drill outlet or assembler recipe and power for " + key)
             if key in LINES:
                 self.lines[key] = group
+            elif key in SECONDARY:
+                self.secondary[key] = group[0]
             else:
                 self.machines[key] = group[-1]
 
@@ -261,16 +286,14 @@ class Factory:
         # never a privileged scan of the generated world.
         visited = self.c.state.get("factory_survey", [])
         here = self.c.observation["character"]["position"]
-        for radius in (48, 96, 144):
+        for radius in range(48, 481 if resource == "crude-oil" else 145, 48):
             options = [
                 (x, y)
                 for x in range(-radius, radius + 1, 48)
                 for y in range(-radius, radius + 1, 48)
                 if max(abs(x), abs(y)) == radius
             ]
-            for x, y in sorted(
-                options, key=lambda p: (p[0] - here["x"]) ** 2 + (p[1] - here["y"]) ** 2
-            ):
+            for x, y in sorted(options, key=lambda p: (p[0] - here["x"]) ** 2 + (p[1] - here["y"]) ** 2):
                 if [x, y] in visited or (x - here["x"]) ** 2 + (y - here["y"]) ** 2 < 16:
                     continue
                 walk = step("explore", position=dict(x=x, y=y))
@@ -327,9 +350,19 @@ class Factory:
                     ready.append(transfer(e, "crafter_output", product, out[product], True))
         if ready:
             return task("machine output", ready[0])
-        plan = material_plan(item, target, self.recipes, self.stock + pending)
-        if plan["blocked"] or any(k.startswith("fluid:") for k in plan["shortages"]):
+        recipes = self.recipes
+        if "solid-fuel-from-light-oil" in self.enabled:
+            recipes = [
+                r
+                for r in recipes
+                if not r["name"].startswith("solid-fuel-from-")
+                or r["name"] == "solid-fuel-from-light-oil"
+            ]
+        plan = material_plan(item, target, recipes, self.stock + pending)
+        if plan["blocked"]:
             return None
+        if plan["shortages"].get("coal"):
+            return self.fuel(plan["shortages"]["coal"])
         if plan["shortages"].get("stone"):
             action = self.gather(self.c, "stone", max(10, plan["shortages"]["stone"]))
             return task(item, action) if action else self.survey("stone")
@@ -346,16 +379,52 @@ class Factory:
                     options = [(contents(e, "crafter_output")[product], e) for e, _ in lines]
                     n, receiver = max(options, key=lambda pair: pair[0])
                     if n >= min(10, entry["crafts"]):
-                        return task(
-                            item, transfer(receiver, "crafter_output", product, min(50, n), True)
-                        )
+                        return task(item, transfer(receiver, "crafter_output", product, min(50, n), True))
                     pending[product] += entry["crafts"]
                     continue
+            recipe = self.enabled[product]
+            if product in SECONDARY:
+                unit = self.secondary.get(product)
+                if not unit:
+                    if not self.stock[FURNACE]:
+                        return self.make(FURNACE, 1)
+                    sites = self.c.client.request("build_sites", {"item": FURNACE, "radius": 8})["sites"]
+                    return self.build(product, ([part(FURNACE, **s["position"])] for s in sites))
+                out = contents(unit, "crafter_output")
+                if out and out[product]:
+                    return task(item, transfer(unit, "crafter_output", product, out[product], True))
+                if unit.get("status_name") == "working":
+                    return self.background(Counter({product: 1}))
+                source = SECONDARY[product]
+                n = min(4, entry["crafts"])
+                cost = n * recipe["ingredients"][0]["amount"]
+                if self.stock[source] < cost:
+                    if source in pending:
+                        continue
+                    return self.make(source, cost)
+                if self.stock["coal"] < 2:
+                    return self.fuel(8)
+                return task(
+                    item,
+                    step(
+                        "smelt",
+                        unit_number=unit["unit_number"],
+                        ore=source,
+                        product=product,
+                        count=n,
+                        fuel="coal",
+                        fuel_count=2,
+                    ),
+                )
+            if set(entry["categories"]).intersection(("chemistry", "crafting-with-fluid")):
+                return operate(self, recipe, recipe["products"][0]["name"], entry["crafts"])
             if product in self.machines:
                 machine = self.machines[product]
                 if pending[product]:
                     continue
-                count = min(entry["crafts"], 20)
+                count = min(
+                    entry["crafts"], 20, *(max(1, 50 // i["amount"]) for i in recipe["ingredients"])
+                )
                 recipe = self.enabled[product]
                 need = batch_inputs(recipe, count, machine)
                 if need and all(self.stock[k] >= n for k, n in need.items()):
@@ -366,7 +435,7 @@ class Factory:
                         ),
                     )
                 continue
-            if product in PRODUCTS and ASSEMBLER in self.enabled and self.poles:
+            if product in AUTOMATED and ASSEMBLER in self.enabled and self.poles:
                 # A kit may need parts that have no dedicated producer yet.
                 # Science itself is never a kit ingredient.
                 if item not in (ASSEMBLER, DRILL, POLE):
@@ -417,6 +486,8 @@ class Factory:
             units = [pair[0] for key, pair in self.lines.items() if LINES[key] == product]
             if product in self.machines:
                 units.append(self.machines[product])
+            if product in self.secondary:
+                units.append(self.secondary[product])
             watched[product] = [
                 dict(
                     unit=e["unit_number"],
@@ -454,14 +525,14 @@ class Factory:
                         e["inputs"] = [
                             dict(inventory="fuel", item="coal", count=6 if e["item"] == DRILL else 3)
                         ]
-            else:
+            elif key not in SECONDARY and key != SILO:
                 if entities[0]["item"] == POLE and not self.stock[POLE]:
                     return self.make(POLE, 1)
                 entities[-1]["recipe"] = key
             action = step(
                 "build_cell",
                 entities=entities,
-                checks=[dict(kind="factory_route",cell=key)],
+                checks=[dict(kind="factory_route", cell=key)],
             )
             if not self.failed(self.c, action):
                 return task(key, action, cell=key, network=self.network)

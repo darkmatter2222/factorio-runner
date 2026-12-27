@@ -25,7 +25,7 @@ Use exactly the decide function with four top-level fields: kind, name, argument
 planning.crafting.direct_crafts lists recipe names and maximum craft counts from observed direct inputs. missing_for_one gives deficits.
 Never propose locked_by_trigger recipes, or supply items missing from current inventory. Prefer the offered preparation step while waiting for credit.
 Inspect resources with {name,radius?,center?}. Only gather uses {resource,position,count}. Use live nearest tile positions verbatim.
-Inspect names: observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
+Inspect names: campaign (remaining science, production routes and silo budget), observe, resources, recipes, technology, scan, entity, spatial, modules, evidence, material_plan, build_sites, technology_frontier, playbook, layout, placement.
 Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
 Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
 planning.prerequisite is derived from live technology, recipes and inventory. Prefer its exact step.

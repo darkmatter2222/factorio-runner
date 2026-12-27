@@ -19,6 +19,7 @@ def main():
     init=sub.add_parser('init');init.add_argument('--binary')
     sub.add_parser('setup')
     play=sub.add_parser('play',help='Standalone Qwen player; no OpenCode required')
+    play.add_argument('--new-world',action='store_true',help='Archive the current runner world and start a new seed')
     play.add_argument('--goal',default='goal.md');play.add_argument('--base-url');play.add_argument('--model')
     play.add_argument('--no-watch',action='store_true');play.add_argument('--attach',action='store_true')
     play.add_argument('--no-color',action='store_true',help='Use plain console text')
@@ -28,8 +29,8 @@ def main():
     play.add_argument('--check',action='store_true',help='Probe model and structured decisions without starting Factorio')
     control=sub.add_parser('control');control.add_argument('action',choices=['status','pause','resume','stop','cancel'])
     sub.add_parser('restart',help='Checkpoint and restart only this repo owned headless server')
-    s=sub.add_parser('start');s.add_argument('--watch',action='store_true')
-    for name in ['attach','observe','watch','viewer-command','mcp','prepare-goal','doctor','brief']:
+    s=sub.add_parser('start');s.add_argument('--new-world',action='store_true');s.add_argument('--watch',action='store_true')
+    for name in ['audit','attach','observe','watch','viewer-command','mcp','prepare-goal','doctor','brief']:
         sub.add_parser(name)
     for name in ['follow','unfollow']:
         camera=sub.add_parser(name);camera.add_argument('--player')
@@ -62,7 +63,12 @@ def main():
             log=RunLog(ROOT,verbose=True)
             try:out=restart(emit=log.emit)
             finally:log.close()
-        elif args.command=='start':out=start(watch=args.watch)
+        elif args.command=='start':
+            from .sessions import fresh_logs
+            from .locking import file_lock
+            with file_lock(ROOT/'runtime/controller.guard'):
+                fresh_logs(ROOT)
+                out=start(watch=args.watch,controller=True,new_world=args.new_world)
         elif args.command=='watch':out=watch_world()
         elif args.command=='viewer-command':
             cfg=load();out={'binary':cfg['binary'],'arguments':viewer_arguments(ROOT,cfg)}
@@ -70,6 +76,10 @@ def main():
             from .viewer import set_follow
             out=set_follow(player=args.player,follow=args.command=='follow',zoom=getattr(args,'zoom',None))
         elif args.command=='attach':out=Client().request('hello')
+        elif args.command=='audit':
+            from .autonomy.campaign import audit
+            client=Client()
+            out=audit(client.request('technology'),client.request('recipes'),client.request('observe'))
         elif args.command=='observe':out=Client().request('observe')
         elif args.command=='brief':
             from .briefing import briefing

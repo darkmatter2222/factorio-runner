@@ -27,6 +27,15 @@ inventory before crafting more science. Use the research skill for technology
 selection. The controller monitors active research without queueing it again.
 After repeated reads choose a grounded skill. Inspect only a specific new missing fact.
 
+Use campaign with empty arguments to review remaining research and production
+dependencies when changing stages. Prioritize the first missing producer on the
+critical path. Project terrain, pipe ports and matching fluid types before building.
+Supply power to oil extraction, leave outlets for every refinery product, then
+check real flow at the chemical plants. Reuse production_units and diagnose idle
+machines before adding more. Leave room for additional power and transport.
+After silo research, protect the construction stock and the silo. Replenish part
+ingredients and require a new launch event from the same silo before reporting success.
+
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,
 then electricity, automated science, oil processing, advanced materials and a rocket.
 After a verified launch, improve the factory and launch more. Keep normal game speed

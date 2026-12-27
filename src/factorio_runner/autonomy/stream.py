@@ -70,6 +70,13 @@ def describe(e):
         return GOOD, 'ONLINE', 'Planner connected'
     if kind in ('game_starting', 'game_attaching'):
         return BUSY, 'CONNECTING', 'Opening the follower view' if e.get('watch') else 'Connecting to Factorio'
+    if kind=='factory_rates':
+        rates=e['per_minute']
+        summary=' / '.join(f"{n:g} {words(k)}" for k,n in sorted(rates.items()))
+        if summary:return GOOD,'PER MINUTE',summary
+        return (BAD if e['quiet_seconds']>=180 else BUSY),'OUTPUT',f"No tracked production for {e['quiet_seconds']} game seconds"
+    if kind == 'world_archived':
+        return GOOD, 'ARCHIVED', 'Previous world saved in '+e['path']
     if kind == 'game_ready':
         rev = e.get('bridge_revision')
         return GOOD, 'GAME READY', 'Connected to Factorio' + (f'  /  Bridge {rev}' if rev else '')

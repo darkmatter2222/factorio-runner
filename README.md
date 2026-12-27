@@ -20,6 +20,24 @@ and `--model`, or copy `agent.example.json` to `agent.local.json`. The check ver
 real structured model response without starting the game. The launcher then discovers
 Steam, starts/resumes the isolated world and opens the follower viewer.
 
+## Start, resume and audit
+
+| Windows command | Behavior |
+| --- | --- |
+| `play.cmd` | Resume this runner world and open the Steam follower |
+| `play.cmd --new-world` | Archive the old runner world, generate a new seed, and play |
+| `python runner.py start --new-world --watch` | Start a fresh server and viewer without the player loop |
+| `python runner.py audit` | Inspect remaining technology and recipe demand on the running server |
+| `python tools/run_report.py` | Summarize actual actions and output in the current run |
+
+Stop the previous controller and close the old viewer before switching worlds. The runner
+checkpoints and stops only a verified owned server. It preserves the old server saves,
+configuration and controller state under `runtime/worlds/`. Omit the flag on later starts.
+Each play/start archives old player and bridge logs in `runtime/runs/`. A running server
+keeps its own log until the next server process begins. Archives have no automatic expiry.
+
+See the [campaign audit](docs/CAMPAIGN_AUDIT.md) for tested coverage and outstanding work.
+
 ## Factory production
 
 The standalone rocket goal builds drill-fed furnaces and powered assemblers.

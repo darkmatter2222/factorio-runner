@@ -10,7 +10,9 @@ from ..config import ROOT,write_json
 from ..locking import file_lock
 from ..client import Client
 from ..lifecycle import start
+from ..sessions import fresh_logs
 from .controller import Controller
+from .campaign import OutputMeter
 from .preflight import inspection_args
 from .prerequisites import failed, next_step
 from .model import Model,DecisionError
@@ -90,6 +92,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
     task=None
     idle_decisions=0
     refresh_at=0;execution_only=False;overdue=False;reported_blocker=None
+    meter=OutputMeter()
     last_trigger_warning=None
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
@@ -99,6 +102,13 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             execution_only=False;planning_stalls=0
         was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
+        if not controller.state['paused']:
+            metrics=meter.update(controller.observation)
+            if metrics:
+                controller.state['rates']=metrics
+                controller.event('factory_rates',**metrics)
+        else:
+            meter=OutputMeter()
         warning=controller.observation.get('trigger_craft_warning')
         if warning!=last_trigger_warning:
             controller.event('trigger_craft_warning' if warning else 'trigger_probe_recovered',error=warning)
@@ -303,16 +313,22 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
 
 
 def run(args,root=ROOT,*,exit_on_error=False):
-    log=RunLog(root,json_console=getattr(args,'json_logs',False),
-               verbose=getattr(args,'verbose',False),no_color=getattr(args,'no_color',False))
-    try:
-        return _run(args,root,log)
-    except Exception as exc:
-        log.emit({'event':'fatal','error_type':type(exc).__name__,'error':str(exc)[:1000],
-                  'next':'See runtime/player.log; no automatic save reset or game-process termination'})
-        if exit_on_error:raise SystemExit(1) from None
-        raise
-    finally:log.close()
+    root=Path(root)
+    if getattr(args,'new_world',False) and (args.check or args.attach):
+        raise ValueError('--new-world is incompatible with --attach and --check')
+    with file_lock(root/'runtime/controller.guard'):
+        if not args.check:
+            fresh_logs(root)
+        log=RunLog(root,json_console=getattr(args,'json_logs',False),
+                   verbose=getattr(args,'verbose',False),no_color=getattr(args,'no_color',False))
+        try:
+            return _run(args,root,log)
+        except Exception as exc:
+            log.emit({'event':'fatal','error_type':type(exc).__name__,'error':str(exc)[:1000],
+                      'next':'See runtime/player.log; no automatic save reset or game-process termination'})
+            if exit_on_error:raise SystemExit(1) from None
+            raise
+        finally:log.close()
 
 
 def _run(args,root,log):
@@ -330,29 +346,30 @@ def _run(args,root,log):
     if not goal_path.is_absolute():goal_path=root/goal_path
     goal=goal_path.read_text(encoding='utf-8')
     if not 1<=len(goal)<=8000:raise ValueError('Goal must be 1..8000 characters; keep procedures in skills')
-    with file_lock(root/'runtime/controller.guard'):
-        if not args.attach:
-            log.emit({'event':'game_starting','watch':not args.no_watch})
-            started=start(root,watch=not args.no_watch,controller=True)
-        else:
-            started={'state':'attached'}
-            log.emit({'event':'game_attaching'})
-        client=Client(root,controller=True)
-        run_id=uuid.uuid4().hex
-        controller=Controller(client,root,log.emit,run_id=run_id)
-        log.emit({'event':'game_ready','state':started['state'],'tick':controller.observation['tick'],
-                  'bridge_revision':started.get('hello',{}).get('bridge_revision'),
-                  'trigger_craft_available':controller.observation.get('trigger_craft_available')})
-        log.emit({'event':'world_bound','world_id':controller.state['world_id'],'tick':controller.observation['tick'],
-                  'recovered_skill':(controller.state.get('active') or {}).get('name')})
-        controller.resume()
+    if not args.attach:
+        log.emit({'event':'game_starting','watch':not args.no_watch})
+        started=start(root,watch=not args.no_watch,controller=True,new_world=getattr(args,"new_world",False))
+    else:
+        started={'state':'attached'}
+        log.emit({'event':'game_attaching'})
+    if started.get('archive'):
+        log.emit(dict(event='world_archived',path=started['archive']))
+    client=Client(root,controller=True)
+    run_id=uuid.uuid4().hex
+    controller=Controller(client,root,log.emit,run_id=run_id)
+    log.emit({'event':'game_ready','state':started['state'],'tick':controller.observation['tick'],
+              'bridge_revision':started.get('hello',{}).get('bridge_revision'),
+              'trigger_craft_available':controller.observation.get('trigger_craft_available')})
+    log.emit({'event':'world_bound','world_id':controller.state['world_id'],'tick':controller.observation['tick'],
+              'recovered_skill':(controller.state.get('active') or {}).get('name')})
+    controller.resume()
+    try:
+        return loop(controller,model,goal,settings,root,run_id=run_id)
+    except KeyboardInterrupt:
+        return {'status':'stopped','reason':'Ctrl+C'}
+    finally:
+        try:controller.pause('Controller exiting')
+        except Exception as exc:controller.event('stop_warning',error=str(exc))
         try:
-            return loop(controller,model,goal,settings,root,run_id=run_id)
-        except KeyboardInterrupt:
-            return {'status':'stopped','reason':'Ctrl+C'}
-        finally:
-            try:controller.pause('Controller exiting')
-            except Exception as exc:controller.event('stop_warning',error=str(exc))
-            try:
-                controller.checkpoint();controller.event('checkpoint_requested',note='Asynchronous; verify server log before shutdown')
-            except Exception as exc:controller.event('checkpoint_failed',error=str(exc))
+            controller.checkpoint();controller.event('checkpoint_requested',note='Asynchronous; verify server log before shutdown')
+        except Exception as exc:controller.event('checkpoint_failed',error=str(exc))

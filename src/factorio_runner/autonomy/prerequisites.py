@@ -5,7 +5,7 @@ import json
 
 from ..factory_plan import inventory_counts, material_plan
 from ..rcon import BridgeRejected
-from .factory import ASSEMBLER, DRILL, PRODUCTS, Factory
+from .factory import ASSEMBLER, DRILL, AUTOMATED, Factory
 from .knowledge import technology_frontier
 from .preflight import craft_options
 from .steam import find_installation, science_handoff, service_power
@@ -163,7 +163,7 @@ def next_step(c):
         active = next((t for t in technologies if t['name']==current and not t.get('researched')),None)
         if active and active.get('ingredients') and active.get('research_mode')=='science':
             ready = [active]
-    if not ready:
+    if not ready and not frontier['target_researched']:
         return {'reason': 'No ready rocket prerequisite', 'remaining': frontier['remaining_count']}
     recipes = c.client.request('recipes')
     c.craft_options=craft_options(recipes,stock,c.state.get('trigger_attempts',{}),c.observation['tick'])
@@ -197,15 +197,34 @@ def next_step(c):
         diagnosis=factory.read()
         c.assembly_ready=bool(factory.poles and ASSEMBLER in factory.enabled)
         excluded=set(factory.machines)
-        if c.assembly_ready:excluded.update(PRODUCTS)
+        if c.assembly_ready:excluded.update(AUTOMATED)
         for item in excluded:
             c.craft_options['direct_crafts'].pop(item,None)
         c.craft_options['machine_products']=sorted(excluded)
         if diagnosis:
             return diagnosis
-        action=factory.service() or factory.expand()
+        action=factory.service()
+        if not action and frontier['target_researched']:
+            from .campaign import endgame
+            return endgame(factory)
+        if not action:action=factory.expand()
         if action:
             return action
+    if factory and not current:
+        for tech in ready:
+            trigger=tech.get('trigger') or {}
+            if trigger.get('type')!='mine-entity' or 'crude-oil' not in trigger.get('entities',[]):continue
+            groups=c.client.request('resources',{'name':'crude-oil','radius':512})['resources'] or {}
+            wells=groups.get('crude-oil',{}).get('nearest',[])
+            unit=c.state.get('production_units',{}).get('crude-oil')
+            if not wells and not unit:
+                return factory.survey('crude-oil')
+            if not unit and not stock['pumpjack'] and 'pumpjack' in factory.enabled:
+                action=factory.make('pumpjack',1)
+                if action:return action
+            return dict(mode='oil extraction',target=tech['name'],wells=wells,pumpjack=unit,
+                        reason='Power the recorded pumpjack and check its outlet' if unit else
+                               'Project a pumpjack on a charted well with a connected power route. Verify extraction before refining.')
     # Stock alone cannot establish that a craft trigger was credited.
     for tech in ready:
         trigger = tech.get('trigger') or {}

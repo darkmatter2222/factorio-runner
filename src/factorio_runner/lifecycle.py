@@ -81,10 +81,20 @@ def readiness(client):
     return hello
 
 
-def start(root=ROOT, watch=False, controller=False, save_path=None):
+def start(root=ROOT, watch=False, controller=False, save_path=None, new_world=False):
     root = Path(root).resolve()
+    if new_world and not controller:
+        with file_lock(root/'runtime/controller.guard'):
+            return start(root,watch=watch,controller=True,save_path=save_path,new_world=True)
     with start_lock(root):
+        if (root/'runtime/world-switch.json').exists():
+            raise RuntimeError('Interrupted world switch. Inspect runtime/world-switch.json and the preserved archive before starting.')
         cfg = load(root) if (root / 'runner.local.json').exists() else initialize(root)
+        archive=None
+        if new_world:
+            if save_path is not None:raise ValueError('Cannot combine a new world with an explicit save')
+            from .sessions import switch_world
+            cfg,archive=switch_world(root,cfg)
         client = Client(root, controller=True) if controller else Client(root)
         if reachable(cfg):
             # Occupied by wrong world/auth failure: fail; never replace or reset it.
@@ -114,7 +124,13 @@ def start(root=ROOT, watch=False, controller=False, save_path=None):
             '--bind', f"{cfg['host']}:{cfg['game_port']}", '--rcon-bind', f"{cfg['host']}:{cfg['rcon_port']}",
             '--rcon-password', password, '--server-settings', str(root / 'runtime/server-settings.json')]
         kwargs = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
-        with (root / 'runtime/server.log').open('a') as log:
+        previous=root/'runtime/server.log'
+        if previous.is_file():
+            from .sessions import stamp
+            archive_log=root/'runtime/runs'/stamp()
+            archive_log.mkdir(parents=True)
+            previous.rename(archive_log/'server.log')
+        with previous.open('w') as log:
             process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs)
         write_json(root / 'runtime/server-process.json', {'pid': process.pid, 'save': str(selected)})
         deadline = time.monotonic() + cfg['startup_timeout']
@@ -129,7 +145,7 @@ def start(root=ROOT, watch=False, controller=False, save_path=None):
                 client.request('checkpoint', action_id='startup-' + str(time.time_ns()))
                 if watch:
                     watch_world(root, cfg)
-                return dict(state='started', hello=hello)
+                return dict(state='started', hello=hello, **({'archive':str(archive)} if archive else {}))
             except OSError as exc:
                 last_error = str(exc)
                 time.sleep(0.5)

@@ -162,6 +162,23 @@ def server_run(binary, factory=False):
                         or inventory_counts(other.observation["character"]["inventory"])["iron-plate"]!=9):
                     raise RuntimeError("Factory output or module identity did not survive restart")
                 print("PASS autonomous drill placement, direct furnace feed, machine output, protection and restart")
+                from factorio_runner.autonomy.campaign import audit
+                census=audit(other.client.request("technology"),other.client.request("recipes"),other.observation)
+                if (census["unresolved"] or census["missing_definitions"]
+                        or census["recipe_cycles"].get("rocket-part")!=100
+                        or "utility-science-pack" not in census["science"]):
+                    raise RuntimeError(f"Incomplete campaign graph {census}")
+                print("PASS live rocket dependencies and five-science budget")
+                switched=start(root,new_world=True)
+                archive=Path(switched["archive"])
+                if (switched["hello"]["world_id"]==first["world_id"]
+                        or not (archive/"controller-state.json").exists()
+                        or not list((archive/"server/saves").glob("runner-upgrade*.zip"))
+                        or (root/"runtime/controller-state.json").exists()):
+                    raise RuntimeError("World switch did not isolate the controller and checkpoint")
+                if restart(root)["hello"]["world_id"]!=switched["hello"]["world_id"]:
+                    raise RuntimeError("New world did not persist across restart")
+                print("PASS fresh world, saved archive and second restart")
                 return
             drive("craft", recipe="iron-gear-wheel", count=2)
             drive("navigate", position=dict(x=-20, y=25))
