@@ -24,7 +24,7 @@ class BridgeTests(unittest.TestCase):
         l.globals().json_decode=lambda s:l.table_from(json.loads(s),recursive=True)
         l.execute('''
         helpers={table_to_json=json_encode,json_to_table=json_decode}
-        defines={entity_status={no_power=1,no_fuel=2,working=3},direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4}}
+        defines={entity_status={no_power=1,no_fuel=2,working=3},direction={north=0},events={on_tick=1,on_script_path_request_finished=2,on_rocket_launched=3,on_player_joined_game=4,on_pre_player_left_game=5}}
         events={};remote={add_interface=function(name, methods) api=methods end}
         script={active_mods={base='2.0.72',['factorio-runner']='0.1.0'},on_event=function(id,fn) events[id]=fn end}
         inv={valid=true,get_contents=function() return {{name='iron-plate',count=8}} end}
@@ -92,10 +92,10 @@ class BridgeTests(unittest.TestCase):
         frame=self.g.panel.runner_status
         pane=frame.runner_body
         fonts=self.g.data.raw.font
-        self.assertEqual(fonts[frame.runner_title.style.font].size,27)
-        self.assertEqual(fonts[pane.details.style.font].size,21)
+        self.assertEqual(fonts[frame.runner_title.style.font].size,35)
+        self.assertEqual(fonts[pane.details.style.font].size,27)
         self.assertFalse(pane.details.style.single_line)
-        self.assertEqual(pane.details.style.maximal_width,630)
+        self.assertEqual(pane.details.style.maximal_width,819)
         self.assertEqual(pane.vertical_scroll_policy,'auto')
         self.lua.execute("""
         panel.runner_status.style.padding=16
@@ -104,8 +104,9 @@ class BridgeTests(unittest.TestCase):
         """)
         result=self.call('announce',{'action':'Smelting'},'hud-2')
         self.assertNotIn('hud_error',result['result'])
-        self.assertEqual(frame.style.padding,8)
-        self.assertLess(pane.style.maximal_width,320)
+        self.assertEqual(frame.style.padding,10)
+        self.assertEqual(pane.details.style.maximal_width,342)
+        self.assertEqual(pane.style.maximal_width,366)
         self.assertLess(pane.style.maximal_height,720)
         self.assertEqual(self.g.panel.runner_status.location.x,42)
         self.assertIn('Smelting',pane.details.caption)
@@ -435,5 +436,103 @@ class BridgeTests(unittest.TestCase):
         storage.runner.modules={protected={bounds={2,2,6,6},entities={}}}
         ''')
         self.assertIn('protected',self.call('layout',args)['error'])
+
+    def trigger_fixture(self):
+        self.lua.execute("""
+        defines.controllers={cutscene=3}
+        viewer={index=7,connected=true,force=force,controller_type=3}
+        game.connected_players={viewer}
+        storage.runner.followers={[7]=1}
+        force.technologies={red={enabled=true,researched=false,prerequisites={},
+            prototype={research_trigger={type='craft-item',item={name='lab'},count=1}}}}
+        force.recipes.lab={enabled=true,products={{type='item',name='lab',amount=1}}}
+        char.get_craftable_count=function() return 1 end
+        char.begin_crafting=function(spec)
+            assert(char.associated_player==viewer and char.player==nil)
+            crafted=crafted+spec.count
+            char.crafting_queue={{recipe=spec.recipe}}
+            return spec.count
+        end
+        """)
+        return {'recipe':'lab','count':1,'trigger_technology':'red'}
+
+    def test_associated_craft_keeps_camera_and_releases_without_unlocking_research(self):
+        args=self.trigger_fixture()
+        self.assertTrue(self.call('observe')['result']['trigger_craft_available'])
+        self.assertTrue(self.call('craft',args)['ok'])
+        self.assertTrue(self.call('craft',args)['ok'])
+        self.assertEqual(self.g.crafted,1)
+        self.lua.execute('events[1]()')
+        self.assertEqual(self.g.char.associated_player.index,7)
+        self.assertEqual(self.g.viewer.controller_type,3)
+        self.assertFalse(self.call('observe')['result']['trigger_craft_available'])
+        self.lua.execute('char.crafting_queue={};events[1]()')
+        self.assertIsNone(self.g.char.associated_player)
+        self.assertFalse(self.g.force.technologies.red.researched)
+
+    def test_disconnect_and_failed_craft_release_ai(self):
+        args=self.trigger_fixture()
+        self.assertTrue(self.call('craft',args)['ok'])
+        self.lua.execute('events[5]({player_index=2})')
+        self.assertIsNotNone(self.g.char.associated_player)
+        self.lua.execute('events[5]({player_index=7})')
+        self.assertIsNone(self.g.char.associated_player)
+        self.lua.execute("char.crafting_queue={};char.begin_crafting=function() error('engine error') end")
+        reply=self.call('craft',args,'error')
+        self.assertFalse(reply['ok'])
+        self.assertNotIn('outcome',reply)
+        self.assertIsNone(self.g.char.associated_player)
+
+    def test_trigger_only_uses_one_eligible_follower_and_matching_live_trigger(self):
+        for i,change in enumerate(('viewer.force={}', 'viewer.cheat_mode=true', 'game.connected_players={}',
+                'game.connected_players={viewer,viewer}', 'viewer.controller_type=0',
+                'force.technologies.red.researched=true','force.recipes.lab.products[1].name="other"',
+                'force.technologies.red.prerequisites={iron={researched=false}}',
+                'char.crafting_queue={{}}','char.player=viewer')):
+            with self.subTest(change=change):
+                self.lua.execute('char.crafting_queue={};char.player=nil')
+                args=self.trigger_fixture()
+                self.lua.execute(change)
+                result=self.call('craft',args,str(i))
+                self.assertEqual(result.get('outcome'),'not_started')
+                receipt=self.call('action_status',{'id':str(i)})['result']
+                self.assertEqual(receipt['error_code'],'precondition')
+                self.assertIsNone(self.g.char.associated_player)
+                self.assertEqual(self.g.crafted,0)
+
+    def test_common_preconditions_are_confirmed_by_receipts(self):
+        self.lua.execute('entity.surface=surface;surface.can_place_entity=function() return false end;force.technologies={}')
+        for op,args in [('craft',{'recipe':'locked'}),('research',{'technology':'locked'}),
+                        ('build',{'item':'stone-furnace','position':{'x':1,'y':0}}),
+                        ('transfer',{'unit_number':20,'direction':'insert','inventory':'invalid','item':'coal','count':1})]:
+            reply=self.call(op,args,op)
+            self.assertEqual(reply.get('error_code'),'precondition',reply)
+            receipt=self.call('action_status',{'id':op})['result']
+            self.assertEqual(receipt['outcome'],'not_started')
+        self.assertEqual(self.g.consumed,0)
+
+    def test_shore_survey_only_reports_charted_placeable_sites_and_never_builds(self):
+        self.lua.execute("""
+        force.get_spawn_position=function() return {x=0,y=0} end
+        force.is_chunk_charted=function(surface,chunk) return chunk[1]==0 end
+        surface.find_tiles_filtered=function(spec)
+          assert(spec.collision_mask=='water_tile' and spec.radius==64)
+          return {{position={x=18,y=4}},{position={x=33,y=4}}}
+        end
+        surface.get_tile=function(p) return {collides_with=function() return false end} end
+        surface.find_non_colliding_position=function(name,p) return p end
+        surface.can_place_entity=function(spec)
+          assert(spec.position.x<32)
+          return spec.position.x==19.5 and spec.direction==4
+        end
+        """)
+        args={'item':'offshore-pump','survey':True}
+        result=self.call('build_sites',args)['result']
+        self.assertEqual(len(result['sites']),1)
+        self.assertEqual(result['sites'][0]['direction'],4)
+        self.assertEqual(result['sites'][0]['stand'],{'x':19.5,'y':4.5})
+        self.lua.execute("storage.runner.modules={line={bounds={19,4,21,6}}}")
+        self.assertFalse(self.call('build_sites',args)['result']['sites'])
+        self.assertEqual(self.g.consumed,0)
 
 if __name__=='__main__':unittest.main()

@@ -25,7 +25,7 @@ Readable logs are saved in `runtime/player.log`; model schema diagnostics are in
 
 Use another terminal for `python runner.py control status|pause|resume|cancel|stop`
 (select one command). Ctrl+C requests a checkpoint and exits; the game server stays up.
-Do not delete runtime or saves. Bridge 10 halves the previous overlay and font sizes.
+Do not delete runtime or saves. Bridge 11 enlarges the follower HUD and fonts by about 30% over bridge 10.
 Drag the title to move the panel. The Steam viewer launches windowed with audio disabled.
 To upgrade, stop the player with Ctrl+C, close the viewer, pull main, run
 `python runner.py restart` and launch `play.cmd`.

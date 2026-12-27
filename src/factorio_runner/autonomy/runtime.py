@@ -83,14 +83,18 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
     model_errors=0;retry_at=0;last_status=0;was_paused=controller.state['paused'];inspection_counts={};planning_stalls=0
     controller.state['run_id']=run_id or uuid.uuid4().hex;controller.save()
     assist='[rocket-prerequisites]' in goal.splitlines()
+    def remaining_reads():
+        budget=(1 if planning_stalls else 4) if assist else 8
+        return max(0,budget-reads)
     task=None
     idle_decisions=0
-    refresh_at=0
+    refresh_at=0;execution_only=False;overdue=False;reported_blocker=None
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
         if was_paused and not controller.state['paused']:
             model_errors=0;errors=0;reads=0;retry_at=0;prefetched=None;inspection_counts={}
+            execution_only=False;planning_stalls=0
         was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
         active=controller.state['active']
@@ -99,14 +103,22 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
         ready=worker.poll()
         if ready:
             token,result,error=ready
-            if controller.state['paused']:
-                controller.event('decision_discarded',reason='paused')
+            if controller.state['paused'] or overdue:
+                controller.event('decision_discarded',reason='expired' if overdue else 'paused')
+                overdue=False
             elif error:
                 model_errors+=1;last_query={'model_error':error}
-                delay=min(30,2**model_errors);retry_at=time.monotonic()+delay
-                controller.event('model_error',attempt=model_errors,max_attempts=3,error=error,
-                                 retry_seconds=delay if model_errors<3 else None,diagnostic_file='runtime/last-model-error.json')
-                if model_errors>=3:controller.pause('Three model failures. Read runtime/player.log and last-model-error.json, correct the reported issue, then run python runner.py control resume')
+                # A malformed decision is never executed. A known prerequisite
+                # can still be recomputed independently under the rocket goal.
+                if assist and not active and not token.get('active') and error.get('validation_errors'):
+                    idle_decisions+=1
+                pause=model_errors>=3 and not assist and not active and not token.get('active')
+                delay=min(30,2**min(model_errors,5))
+                if assist and task and task.get('step') and error.get('validation_errors'):delay=min(delay,2)
+                retry_at=time.monotonic()+delay
+                controller.event('model_error',attempt=model_errors,error=error,
+                                 retry_seconds=None if pause else delay,diagnostic_file='runtime/last-model-error.json')
+                if pause:controller.pause('Three model failures. Read runtime/player.log and last-model-error.json, correct the reported issue, then run python runner.py control resume')
             else:
                 model_errors=0
                 if not active and not token.get('active'):
@@ -127,11 +139,13 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             reads+=1
                             key=inspection_key(decision['name'],decision['arguments'])
                             inspection_counts[key]=inspection_counts.get(key,0)+1
-                            if decision['name'] in ('recipes','playbook') and inspection_counts[key]>2:raise ValueError('Repeated identical inspection: use its retained result, correct an empty query, or select a skill')
+                            if not active and inspection_counts[key]>2:
+                                if assist:execution_only=True
+                                raise ValueError('Repeated identical inspection: use retained evidence and choose a skill')
                             if reads>8:raise ValueError('Inspection budget exhausted: select a skill from known prerequisites or a specific blocker')
                             last_query={'inspection':decision['name'],'result':bounded(controller.inspect(decision['name'],decision['arguments'])),
                                 'repeat_count':inspection_counts[key],'next':'Use retained inspection_memory and current character state. Resolve the blocker or choose a skill; do not restart the observation/playbook cycle.'}
-                            controller.event('inspection_completed',name=decision['name'],repeat_count=inspection_counts[key],reads_remaining=max(0,8-reads))
+                            controller.event('inspection_completed',name=decision['name'],repeat_count=inspection_counts[key],reads_remaining=remaining_reads())
                         elif decision['kind']=='note':
                             reads+=1
                             if reads>8:raise ValueError('No execution after eight decisions; select a grounded skill')
@@ -142,7 +156,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                         else:
                             from .skills import compile_skill
                             compile_skill(decision['name'],decision['arguments'])
-                            proposal=(decision,source);reads=0
+                            proposal=(decision,source)
                         if decision['public_status']:
                             controller.event('public_action',message=decision['public_status']);controller.public(decision['public_status'])
                     except Exception as exc:
@@ -166,7 +180,8 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                             raise ValueError('Finish the verified trigger prerequisites first and craft only the requested count')
                     controller.submit(decision['name'],decision['arguments'],decision['public_status'],
                                       prerequisite=task if same else None)
-                    last_query={};prefetched=None;errors=0;inspection_counts={};planning_stalls=0
+                    last_query={};prefetched=None;errors=0;reads=0;inspection_counts={};planning_stalls=0
+                    execution_only=False;reported_blocker=None
                     idle_decisions=0;task=None
                 except Exception as exc:last_query={'submission_rejected':str(exc)};errors+=1;controller.event('decision_rejected',error=str(exc))
                 if errors>=3:
@@ -182,6 +197,10 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 try:
                     task=next_step(controller)
                     controller.event('prerequisite_plan',**task)
+                    reason=task.get('reason')
+                    if reason and reason!=reported_blocker and reason!='Character is busy':
+                        controller.public('Planning next step',blocker=reason)
+                        reported_blocker=reason
                 except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
                     task={'reason':str(exc)[:300]}
                     controller.event('prerequisite_unavailable',**task)
@@ -194,10 +213,12 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                         args=step['arguments']
                         item=next((args[k] for k in ('resource','product','recipe','item') if k in args),current['target'])
                         objective=f"{step['name'].capitalize()} {args.get('count',1)} {item} for {current['target']}"
+                        if current['mode']=='shore survey':objective='Survey a charted pump site for steam power'
                         controller.submit(step['name'],step['arguments'],objective,prerequisite=current)
                         controller.event('prerequisite_started',source='controller',**current)
                         last_query={};reads=0;errors=0;inspection_counts={};planning_stalls=0
                         active=controller.state['active'];prefetched=None
+                        execution_only=False;reported_blocker=None
                 except (ValueError,KeyError,TypeError,RuntimeError,OSError,IndexError) as exc:
                     last_query={'prerequisite_rejected':str(exc)[:400]}
                     controller.event('prerequisite_rejected',error=last_query['prerequisite_rejected'])
@@ -210,15 +231,23 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
                 if task and task.get('step'):
                     suggestions=[task['step'],*suggestions]
                 require_skill=not active and bool(suggestions) and (reads>=4 or bool((context.get('blocker') or {}).get('ready_to_collect')))
-                if task and task.get('step'):
+                # After a failed execution round allow one *new* fact. The
+                # duplicate ledger survives retries until a skill starts.
+                if assist and not active and planning_stalls and not reads and not suggestions:
+                    execution_only=False
+                if assist and not active and not remaining_reads():execution_only=True
+                if not active and (execution_only or (task and task.get('step'))):
                     require_skill=True
-                context['planning']={'prerequisite':task,'reads_since_action':reads,'reads_remaining':max(0,8-reads),
+                context['planning']={'prerequisite':task,'reads_since_action':reads,'reads_remaining':0 if require_skill else remaining_reads(),
                     'require_skill':require_skill,'suggested_skills':suggestions,
-                    'instruction':'Use the supplied executable step now or choose a verified alternative' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
+                    'instruction':'Choose a skill supported by current evidence' if require_skill else 'Use cached knowledge; inspect only a specific missing fact'}
                 worker.request(goal,context,{'active':active['id'] if active else None,'require_skill':require_skill})
                 if active:prefetched=active['id']
         if worker.busy and time.monotonic()-worker.started>settings['model_timeout']+10 and not controller.state['paused']:
-            controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
+            if not overdue:
+                overdue=True
+                controller.event('model_timeout',reason='Late decision will be discarded. No parallel requests.')
+            if not active and not assist:controller.pause('Model wall-time exceeded; request remains isolated, no automatic retry')
         if time.monotonic()-last_status>=10:
             active=controller.state['active'];char=controller.observation['character']
             controller.event('status',mode='paused' if controller.state['paused'] else 'executing' if active else 'planning' if worker.busy else 'retry_wait' if time.monotonic()<retry_at else 'idle',

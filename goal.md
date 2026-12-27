@@ -4,8 +4,10 @@
 
 Use the current planning.prerequisite step when supplied. The controller can execute a
 bounded prerequisite if planning stalls. Check technology credit after a trigger craft.
-If the craft succeeded without credit, do not craft the same trigger again. Work on power
-and report the specific credit problem.
+If an unowned craft lacked credit, use only the controller's exact associated retry.
+Never repeat it independently or queue a trigger. Report any remaining lock and work on
+power. Recheck a surveyed pump site with live layout geometry before construction.
+After repeated reads choose a grounded skill. Inspect only a specific new missing fact.
 
 Play the existing peaceful base-game world. Build sustainable fuel, iron and copper,
 then electricity, automated science, oil processing, advanced materials and a rocket.

@@ -8,13 +8,13 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 10 uses size 27 for the title and 21 for the
-details, half the sizes from revision 9. New viewer launches use `--fullscreen=false`
+runner.local.json and runtime directory. Bridge 11 raises the title from 27 to 35,
+details from 21 to 27 and maximum text width from 630 to 819 logical pixels. New viewer launches use `--fullscreen=false`
 and `--disable-audio` with the isolated viewer configuration. Drag the Factorio AI title to reposition it.
 Long messages wrap, and the panel scrolls when its contents exceed the available height.
 Camera zoom is independent of this change.
 
-Bridges 8 and 9 can still run the player with their old panels. To load the resized panel,
+Bridges 8 through 10 can still run the player with their old panels. To load the resized panel,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
@@ -113,9 +113,19 @@ Watch for `PREREQUISITE PLAN` and `PREREQUISITE COMPLETED` with measured invento
 changes. `PREREQUISITE STARTED` identifies a controller fallback after idle decisions.
 The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
 A successful item craft alone does not establish research. When credit is missing,
-the controller records the attempt across restarts and stops selecting that craft.
-It can work on available power prerequisites while the credit issue remains open.
-A later live unlock supersedes the earlier negative check.
+the controller remembers the method across restarts. With one following viewer on
+the same force, bridge 11 can temporarily associate the AI character with that viewer
+for one real single-item trigger craft. This preserves the cutscene and uses the AI's
+ingredients. An earlier unassociated attempt is eligible for this distinct method once.
+The bridge clears its association on queue completion, failed start, unfollow or
+disconnect. Only a later live unlock establishes credit. The effect of association
+on Factorio's credit accounting still needs live verification.
+
+Once a powerless lab has a complete steam kit, the controller can survey a charted
+shore near the character or spawn. It checks actual pump placement and chooses a
+nearby standing point for one navigation skill. A successful survey is remembered.
+Qwen must recheck placement, fluid direction, fuel and a powered load before building.
+Survey results alone never certify a working power plant.
 
 ## Executable skills
 
@@ -234,12 +244,16 @@ and skill archives remain available. These diagnostics exclude raw model transcr
 reasoning fields, arbitrary unexpected-field values, HTTP error bodies and API keys.
 Endpoint user-info/query/fragment are removed before logging.
 
-An invalid decision now receives specific schema feedback before retrying after 2 seconds,
-then 4 seconds. Three consecutive model failures pause gameplay. Successful model output
-resets the model-failure count; a user resume resets the failure/inspection budgets.
-No action kind or game arguments are guessed. Missing public narration becomes an empty
-string; backend object-form tool arguments and JSON-string nested argument objects are
-normalized without changing the requested action. Ambiguous/malformed commands still fail.
+The default rocket goal retries model errors with backoff up to 30 seconds. Schema
+failures count toward idle decisions when planning without an active skill. With an
+executable prerequisite, schema retry delays are capped at two seconds. The controller
+independently rechecks its proposed step before acting. Transport failures never count
+as decisions. A late response is discarded and requests never run concurrently.
+Custom goals still pause after three consecutive idle failures.
+
+The parser accepts up to two JSON encoding layers and strips only known scalar
+commentary metadata. Duplicate encoded keys, extra operations, unknown fields and
+malformed commands are rejected. No action kind or arguments are inferred.
 
 When diagnosing, inspect `runtime/player.log` and `runtime/last-model-error.json`. Correct
 the reported problem, then use `python runner.py control resume`. If the endpoint itself
@@ -265,8 +279,10 @@ lookup finds a charted patch, a proposed gather skill. Qwen chooses the action. 
 inspection decisions with an available recovery candidate, its tool schema requests a
 skill decision rather than more inspection. Candidates still pass normal controller checks;
 there is no blind fallback movement or fabricated resource location. Once ingredients are
-available, the suggestion returns to the deferred smelting objective. This is not a guarantee
-that an arbitrary model will choose correctly; repeated invalid decisions still pause.
+available, the suggestion returns to the deferred smelting objective. The rocket goal
+requests a skill after four reads or a third identical idle inspection across any tool.
+If execution stalls without a candidate, the next round allows one new fact while
+retaining the duplicate counts. A submitted skill clears these counts.
 
 On restart, the latest archived smelting failure with a known short-transfer receipt can
 be reconciled against actual furnace contents to restore a recovery objective. Uncertain
@@ -289,6 +305,10 @@ rejection and records the same classification in the failed receipt. Only matchi
 verified classifications allow bounded repositioning and a new attempt. Generic handler
 failures or lost replies remain uncertain and pause with the original action ID. Failed
 receipt IDs are retained, including across restart. Transfers cannot be blindly replayed.
+Bridge 11 also classifies known pre-action checks such as stale targets, missing materials,
+blocked placement, empty sources and locked recipes as `precondition/not_started`.
+A matching failed receipt lets the controller abandon the skill and replan. A missing
+or mismatched receipt still pauses execution. Errors after a mutation remain uncertain.
 Gather passes a validated mining-product/count target so mining can stop on measured
 inventory increase instead of always consuming the entire time budget. In-flight arguments
 remain frozen while inventory changes. This does not change game speed or grant items.
@@ -345,4 +365,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 10 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 11 restart above.

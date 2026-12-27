@@ -120,6 +120,13 @@ class Controller:
         plan=compile_skill(name,args)
         if len(json.dumps(plan))>24000:raise ValueError('Skill plan exceeds 24 KB')
         reserved={}
+        if name=='work_order':
+            for action in args['actions']:
+                if action['operation']!='craft':continue
+                craft=action['arguments']
+                if 'trigger_technology' in craft or any(t['recipe']==craft.get('recipe') and t.get('credited') is not True
+                        for t in self.state.get('trigger_attempts',{}).values()):
+                    raise ValueError('Trigger recovery requires a controller-verified craft skill')
         if name=='research':
             live=self.client.request('technology',{'name':args['technology']})
             if len(live)!=1 or live[0].get('name')!=args['technology']:
@@ -130,9 +137,14 @@ class Controller:
             if tech.get('researched') or tech.get('enabled') is False or tech.get('missing_prerequisites'):
                 raise ValueError('Research unavailable or already finished. Recheck the live technology frontier.')
         if name=='craft':
-            if any(t['recipe']==args['recipe'] and t.get('credited') is not True
-                   for t in self.state.get('trigger_attempts',{}).values()):
-                raise ValueError('Trigger craft already completed without verified credit. Inspect technology and work on a different prerequisite.')
+            for tech,record in self.state.get('trigger_attempts',{}).items():
+                if record['recipe']!=args['recipe'] or record.get('credited') is True:continue
+                task=prerequisite or {}
+                if (record.get('method')!='associated' and task.get('method')=='associated' and
+                    task.get('mode')=='craft-item' and task.get('technology')==tech and
+                    task.get('target')==record['item'] and args['count']==1 and
+                    self.observation.get('trigger_craft_available')):continue
+                raise ValueError('Trigger craft already completed without verified credit. Use a different prerequisite.')
             recipes=self.client.request('recipes',{'name':args['recipe']})
             if len(recipes)!=1 or recipes[0]['name']!=args['recipe'] or not recipes[0]['enabled']:
                 raise ValueError('Recipe unavailable. Check live unlocks before crafting.')
@@ -188,9 +200,13 @@ class Controller:
             except BridgeRejected as exc:
                 # Retry only a typed precondition rejection corroborated by the
                 # persistent receipt. A generic failed handler can have partial effects.
-                if exc.code!='out_of_reach' or exc.outcome!='not_started':raise
+                if exc.code not in ('out_of_reach','precondition') or exc.outcome!='not_started':raise
                 evidence=self.client.request('action_status',{'id':p['id']})
-                if evidence.get('status')!='failed' or evidence.get('error_code')!='out_of_reach' or evidence.get('outcome')!='not_started':raise
+                if evidence.get('status')!='failed' or evidence.get('error_code')!=exc.code or evidence.get('outcome')!='not_started':raise
+                if exc.code=='precondition':
+                    a.pop('pending')
+                    self.event('action_rejected_without_effect',action_id=p['id'],operation=operation,reason=str(exc))
+                    raise ValueError(str(exc)) from exc
                 p['receipt']={'reach_rejected':True,'failed_action_id':p['id'],'error':str(exc)}
                 self.event('action_rejected_without_effect',action_id=p['id'],operation=operation,reason='out_of_reach')
             self.record_entities(p['receipt']);self.save()
@@ -291,7 +307,11 @@ class Controller:
                     expected[product['name']]=stock[product['name']]+product['amount']*node['count']
             if not expected:raise ValueError('Craft has no deterministic item output')
             ns['expected']=expected
-        result=self._perform('craft',{'recipe':node['recipe'],'count':node['count']})
+        args={'recipe':node['recipe'],'count':node['count']}
+        task=self.state['active'].get('prerequisite',{})
+        if task.get('mode')=='craft-item' and task.get('method')=='associated' and task['target'] in ns['expected']:
+            args['trigger_technology']=task['technology']
+        result=self._perform('craft',args)
         if result is None:return False
         # Refresh once after queue completion; an idle queue alone is not evidence.
         self.observation=self.client.request('observe');stock=inventory_counts(self.observation['character']['inventory'])
@@ -411,11 +431,13 @@ class Controller:
         if status=='completed' and task:
             delta=changes(a['baseline'],self.observation).get('inventory_delta',{})
             self.event('prerequisite_completed',target=task['target'],skill=a['name'],inventory_delta=delta)
+            if task['mode']=='shore survey':
+                self.state['shore_survey']={**task['site'],'observed_tick':a['start_tick']}
             if task['mode']=='craft-item' and a['name']=='craft' and delta.get(task['target'],0)>0:
                 tech=task['technology']
                 self.state.setdefault('trigger_attempts',{})[tech]={
                     'item':task['target'],'crafted_tick':self.observation['tick'],'skill_id':a['id'],
-                    'recipe':a['arguments']['recipe'],'credited':None}
+                    'recipe':a['arguments']['recipe'],'method':task.get('method','character'),'credited':None}
         if status=='blocked' and a.get('pending'):
             try:
                 job=self.client.request('job')

@@ -182,3 +182,97 @@ class PrerequisiteTests(unittest.TestCase):
                          self.c.root, max_cycles=6)
         self.assertEqual(self.game.position, {'x':12,'y':0})
         self.assertFalse(any(e['event']=='prerequisite_started' for e in self.events))
+
+    def test_legacy_uncredited_trigger_one_associated_attempt_even_after_restart(self):
+        self.c.state['trigger_attempts']={'automation-science-pack':{'item':'lab','recipe':'lab','credited':False}}
+        self.game.credit=False
+        original=self.game.request
+        def request(op,args=None,identity=None):
+            result=original(op,args,identity)
+            if op=='observe':result['trigger_craft_available']=True
+            return result
+        self.game.request=request
+        run_loop(self.c)
+        again=Controller(self.game,self.c.root)
+        run_loop(again,20)
+        crafts=[args for op,args,_ in self.game.calls if op=='craft' and 'trigger_technology' in args]
+        self.assertEqual(crafts,[{'recipe':'lab','count':1,'trigger_technology':'automation-science-pack'}])
+        record=again.state['trigger_attempts']['automation-science-pack']
+        self.assertEqual(record['method'],'associated')
+        self.assertFalse(record['credited'])
+        self.game.tech[1]['researched']=True
+        next_step(again)
+        self.assertTrue(record['credited'])
+
+    def test_malformed_replies_cannot_starve_independent_prerequisites(self):
+        class Invalid(InspectionLoop):
+            def request(self,goal,context,token):
+                super().request(goal,context,token)
+                self.result=(token,None,{'validation_errors':['bad arguments']})
+        with patch.object(runtime,'PlannerWorker',Invalid),patch.object(runtime.time,'monotonic',side_effect=range(0,500000,10)):
+            runtime.loop(self.c,None,'[rocket-prerequisites]',{**runtime.DEFAULTS,'tick_seconds':0},self.c.root,max_cycles=260)
+        self.assertFalse(self.c.state['paused'])
+        self.assertTrue(self.game.tech[1]['researched'])
+        self.assertFalse(any(e['event']=='model_decision' for e in self.events))
+
+    def test_duplicate_live_reads_require_execution_even_without_suggestions(self):
+        contexts=[]
+        class Repeater(InspectionLoop):
+            def request(self,goal,context,token):
+                super().request(goal,context,token)
+                contexts.append(context)
+                self.result=(token,({'kind':'inspect','name':'technology','arguments':{},'public_status':''},{}),None)
+        self.game.tech[1]['researched']=True
+        with patch.object(runtime,'PlannerWorker',Repeater):
+            runtime.loop(self.c,None,'[rocket-prerequisites]',{**runtime.DEFAULTS,'tick_seconds':0},self.c.root,max_cycles=8)
+        self.assertEqual(sum(e['event']=='inspection_completed' for e in self.events),2)
+        self.assertTrue(contexts[-1]['planning']['require_skill'])
+        self.assertEqual(contexts[-1]['planning']['suggested_skills'],[])
+        self.assertFalse(self.c.state['active'])
+
+    def test_only_corroborated_preconditions_allow_replanning(self):
+        from factorio_runner.rcon import BridgeRejected
+        for confirmed in (True,False):
+            game=Factory()
+            original=game.request
+            def request(op,args=None,identity=None):
+                if op=='craft':
+                    if confirmed:game.receipts[identity]={'status':'failed','error_code':'precondition','outcome':'not_started'}
+                    raise BridgeRejected('recipe changed','precondition','not_started')
+                return original(op,args,identity)
+            game.request=request
+            with TemporaryDirectory() as root:
+                c=Controller(game,Path(root))
+                c.submit('craft',{'recipe':'iron-gear-wheel','count':1},'Check')
+                c.tick()
+                self.assertEqual(c.state['paused'],not confirmed)
+                self.assertEqual(c.state['history'][-1]['status'],'blocked')
+
+    def test_finished_steam_kit_surveys_once_across_restart_without_building(self):
+        self.c.state['trigger_attempts']={'automation-science-pack':{'item':'lab','recipe':'lab','credited':False,'method':'associated'}}
+        self.game.inventory.update({'offshore-pump':1,'boiler':1,'steam-engine':1,'small-electric-pole':4,'pipe':6})
+        original=self.game.request
+        def request(op,args=None,identity=None):
+            if op=='build_sites':
+                self.assertTrue(args['survey'])
+                return {'sites':[{'stand':{'x':34,'y':3},'position':{'x':34.5,'y':3.5},'direction':4}]}
+            result=original(op,args,identity)
+            if op=='observe':
+                result['shore_survey']=True
+                result['diagnostics']['blockers'].append({'type':'lab','status':'no_power'})
+            return result
+        self.game.request=request
+        run_loop(self.c,32)
+        again=Controller(self.game,self.c.root)
+        plan=next_step(again)
+        self.assertNotIn('step',plan)
+        self.assertEqual(plan['surveyed_pump_site']['direction'],4)
+        self.assertEqual(self.game.position,{'x':34,'y':3})
+        self.assertEqual([h['name'] for h in again.state['history']],['navigate'])
+        self.assertFalse(any(op=='build' for op,_,_ in self.game.calls))
+
+    def test_work_order_cannot_replay_uncredited_trigger(self):
+        self.c.state['trigger_attempts']={'red':{'item':'lab','recipe':'lab','credited':False}}
+        with self.assertRaisesRegex(ValueError,'controller-verified'):
+            self.c.submit('work_order',{'actions':[{'operation':'craft','arguments':{'recipe':'lab','count':1}}],
+                                        'checks':[{'kind':'inventory','item':'lab','minimum':1}]},'Duplicate')

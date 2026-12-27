@@ -24,7 +24,7 @@ Inspect names: observe, resources, recipes, technology, scan, entity, spatial, m
 Do not restart planning on each request. inspection_memory contains prior results and loaded_playbooks.
 Read whole_game only when it is absent from loaded_playbooks. Current character inventory/position are already supplied; observe is usually redundant.
 planning.prerequisite is derived from live technology, recipes and inventory. Prefer its exact step.
-A completed craft with credited=false is an unresolved trigger. Never repeat it to force credit.
+A completed craft with credited=false is an unresolved trigger. Only use the exact controller-supplied associated craft if offered. Never retry it independently.
 When blocker is present, resolve its missing prerequisites before returning to the rocket technology overview.
 Choose a smaller feasible batch or a supplied suggested skill; do not retry a rejected material plan unchanged.
 technology_frontier {target:"rocket-silo"} computes unfinished prerequisites from the live game; trigger research must be performed, not queued.
@@ -42,6 +42,18 @@ class DecisionError(ValueError):
     def __init__(self,issues,diagnostic):
         self.diagnostic={**diagnostic,'validation_errors':issues,'expected_example':EXAMPLE}
         super().__init__('; '.join(issues))
+
+
+def _decode_object(raw):
+    # Some compatible backends serialize an argument object twice.
+    def unique(pairs):
+        values=dict(pairs)
+        if len(values)!=len(pairs):raise ValueError('Duplicate key')
+        return values
+    for _ in range(2):
+        if not isinstance(raw,str):break
+        raw=json.loads(raw,object_pairs_hook=unique)
+    return raw
 
 
 def validate_decision(result):
@@ -64,19 +76,24 @@ def validate_decision(result):
     if not isinstance(function,dict) or function.get('name')!='decide':fail('Tool function must be named decide')
     raw=function.get('arguments');diagnostic['tool_arguments_type']=type(raw).__name__
     if isinstance(raw,str):
-        try:decision=json.loads(raw)
+        try:decision=_decode_object(raw)
         except (ValueError,TypeError):fail('decide arguments must contain valid JSON (raw text omitted)')
     elif isinstance(raw,dict):decision=dict(raw);normalizations.append('backend supplied object tool arguments')
     else:fail('decide arguments must be a JSON object or JSON object string')
     diagnostic['decision_type']=type(decision).__name__
     if not isinstance(decision,dict):fail('Decoded decide arguments must be an object')
+    extras=set(decision)-FIELDS
+    if extras and extras <= {'reasoning','reasoning_content','explanation','comment','basis','confidence'} and all(
+            isinstance(decision[key],(str,int,float)) for key in extras):
+        decision={k:v for k,v in decision.items() if k in FIELDS}
+        normalizations.append('removed non-action metadata')
     diagnostic['field_types']={k:type(decision[k]).__name__ for k in sorted(FIELDS) if k in decision}
     diagnostic['missing_fields']=sorted(FIELDS-set(decision))
     diagnostic['unexpected_field_count']=len(set(decision)-FIELDS)
     # These changes alter presentation/transport only; never infer an action or its kind.
     if 'public_status' not in decision:decision['public_status']='';normalizations.append('missing optional public_status defaulted to empty')
     if isinstance(decision.get('arguments'),str):
-        try:args=json.loads(decision['arguments'])
+        try:args=_decode_object(decision['arguments'])
         except ValueError:args=None
         if isinstance(args,dict):decision['arguments']=args;normalizations.append('decoded JSON-string arguments object')
     issues=[]
@@ -117,9 +134,14 @@ class Model:
         require_skill=context.get('planning',{}).get('require_skill',False)
         if require_skill:tool['function']['parameters']['properties']['kind']['enum']=['skill']
         instruction='\nExecution recovery mode: kind MUST be skill. Choose a grounded suggested skill or another verified executable skill, not inspect/note.' if require_skill else ''
-        example=({'kind':'skill',**context['planning']['suggested_skills'][0],'public_status':'Preparing the next prerequisite'} if require_skill else EXAMPLE)
-        example.pop('basis',None)
-        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+instruction+'\nRequired decision example: '+json.dumps(example)+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
+        suggestions=context.get('planning',{}).get('suggested_skills',[])
+        example=EXAMPLE if not require_skill else None
+        if require_skill and suggestions:
+            example={'kind':'skill','name':suggestions[0]['name'],'arguments':suggestions[0]['arguments'],
+                     'public_status':'Preparing the next prerequisite'}
+        guidance=('Required decision example: '+json.dumps(example) if example else
+                  'Select a skill with arguments supported by current evidence. Never invent coordinates or entity IDs.')
+        payload={'model':self.model,'messages':[{'role':'system','content':SYSTEM+instruction+'\n'+guidance+'\nSkills: '+json.dumps(CATALOG)+'\n'+CHECK_HELP},
             {'role':'user','content':json.dumps({'goal':goal,'state':context},separators=(',',':'))}],
             'tools':[tool],'tool_choice':{'type':'function','function':{'name':'decide'}},'temperature':0.15,'max_tokens':2048,'stream':False}
         request_id=uuid.uuid4().hex[:12];began=time.monotonic()
@@ -129,6 +151,8 @@ class Model:
             result=self.http('/chat/completions',payload)
             decision,normalizations=validate_decision(result)
         except DecisionError as exc:
+            if example:exc.diagnostic['expected_example']=example
+            else:exc.diagnostic.pop('expected_example',None)
             exc.diagnostic.update(request_id=request_id,elapsed_ms=round((time.monotonic()-began)*1000))
             self.event_sink({'event':'model_invalid',**exc.diagnostic})
             raise

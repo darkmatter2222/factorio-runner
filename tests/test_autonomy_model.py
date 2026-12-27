@@ -87,3 +87,12 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill'])
         self.model.decide('Play',{})
         self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill','inspect','note'])
+
+    def test_execution_prompt_without_a_candidate_does_not_invent_a_skill(self):
+        self.mode='bad_shape'
+        from factorio_runner.autonomy.model import DecisionError
+        with self.assertRaises(DecisionError) as error:
+            self.model.decide('Play',{'planning':{'require_skill':True,'suggested_skills':[]}})
+        self.assertNotIn('expected_example',error.exception.diagnostic)
+        self.assertNotIn('Required decision example',self.payloads[-1]['messages'][0]['content'])
+        self.assertEqual(self.payloads[-1]['tools'][0]['function']['parameters']['properties']['kind']['enum'],['skill'])

@@ -61,7 +61,22 @@ LuaControl.reach_distance/resource_reach_distance and can_reach_entity are used 
 an approach candidate from verified interaction reach. MineableProperties.products validates
 the optional requested inventory target. The live failure demonstrated that a path endpoint
 around 2.8 tiles from ore was not sufficient; path completion is no longer accepted as
-interaction completion. Typed no-effect rejection is emitted only by the pre-mutation reach
+interaction completion. Revision 8 emitted typed no-effect rejection only at the reach
 guard; it is not inferred from arbitrary exception text. A second receipt check is required
 before controller retry. Optional live mining canary and remaining limitations are documented
 in STANDALONE_PLAYER.md and VALIDATION.md.
+
+
+## Revision 11
+
+The trigger path uses LuaEntity.associated_player while LuaControl.begin_crafting
+runs on the AI character. LuaPlayer retains the cutscene. The bridge drops the
+association on on_pre_player_left_game to avoid logging off the character with a
+disconnecting viewer. Association is documented by the
+[Factorio runtime API](https://lua-api.factorio.com/latest/classes/LuaEntity.html#associated_player).
+The API does not promise that this grants credit for craft-item triggers. Verify
+the live technology after crafting. Never synthesize events or modify research.
+
+The shore survey uses LuaSurface.find_tiles_filtered, can_place_entity and
+find_non_colliding_position. Only charted candidates are returned. These are
+planning hints and normal build-distance and module checks still apply.

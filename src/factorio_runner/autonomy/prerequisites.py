@@ -150,11 +150,16 @@ def next_step(c):
         item = trigger['item']
         if isinstance(item, dict):
             item = item['name']
-        if tech['name'] in c.state.get('trigger_attempts', {}):
+        previous = c.state.get('trigger_attempts', {}).get(tech['name'])
+        associated = c.observation.get('trigger_craft_available') is True
+        # A revision 10 save can have an uncredited unowned craft. Only a
+        # different, eligible method can attempt that prerequisite once more.
+        if previous and (not associated or previous.get('method') == 'associated'):
             continue
         step = material_step(c, recipes, stock, item, stock[item] + 1)
-        if step:
-            return {'technology': tech['name'], 'target': item, 'mode': 'craft-item', 'step': step}
+        if step and not failed(c, step):
+            return {'technology': tech['name'], 'target': item, 'mode': 'craft-item',
+                    'method': 'associated' if associated else 'character', 'step': step}
 
     # Supply a bounded first batch for a real science dependency, never queue a trigger.
     science = [r for r in ready if r.get('research_mode') == 'science' and r.get('ingredients')]
@@ -171,13 +176,36 @@ def next_step(c):
     # An uncredited trigger must not produce an endless stream of labs. Prepare
     # missing steam components for the observed powerless lab while Qwen plans.
     refs = c.observation.get('diagnostics', {}).get('blockers', [])
-    if any(e.get('type') == 'lab' and e.get('status') == 'no_power' for e in refs):
-        for item, target in [('offshore-pump', 1), ('boiler', 1), ('steam-engine', 1),
-                             ('small-electric-pole', 4), ('pipe', 6)]:
+    powerless = any(e.get('type') == 'lab' and e.get('status') in
+                    ('no_power', 'not_connected_to_electric_network') for e in refs)
+    if powerless:
+        kit = {'offshore-pump': 1, 'boiler': 1, 'steam-engine': 1, 'small-electric-pole': 4, 'pipe': 6}
+        for item, target in kit.items():
             if stock[item] >= target:
                 continue
             step = material_step(c, recipes, stock, item, target)
             if step:
                 return {'target': item, 'mode': 'power preparation', 'step': step}
-    return {'reason': 'No supported material step. Plan the required layout or inspect trigger credit.',
-            'ready': [t['name'] for t in ready], 'trigger_attempts': c.state.get('trigger_attempts', {})}
+        if c.observation.get('shore_survey') and all(stock[k] >= n for k, n in kit.items()):
+            site = c.state.get('shore_survey')
+            if not site:
+                sites = c.client.request('build_sites', {'item':'offshore-pump', 'survey':True})['sites']
+                for found in sorted(sites, key=lambda s: distance(char['position'], s)):
+                    step = candidate('navigate', position=found['stand'])
+                    if not failed(c, step):
+                        return {'target':'offshore-pump', 'mode':'shore survey', 'site':found, 'step':step}
+    attempts = c.state.get('trigger_attempts', {})
+    missing_credit = [t['name'] for t in ready if attempts.get(t['name'], {}).get('credited') is False]
+    reasons = []
+    if missing_credit:
+        reasons.append('No live research credit for ' + ', '.join(missing_credit))
+        if not c.observation.get('trigger_craft_available') and any(attempts[k].get('method') != 'associated' for k in missing_credit):
+            reasons.append('One connected Steam follower is needed for an associated craft')
+    if powerless:
+        if c.state.get('shore_survey'):
+            reasons.append('Shore surveyed. Recheck pump placement, validate steam ports and route poles to a load before building')
+        else:
+            reasons.append('Unpowered lab. Survey charted water, validate steam ports and route poles to a load before building')
+    return {'reason': '. '.join(reasons) or 'No supported material step. Choose a verified layout or another prerequisite.',
+            'ready': [t['name'] for t in ready], 'trigger_attempts': attempts,
+            'surveyed_pump_site': c.state.get('shore_survey') if powerless else None}

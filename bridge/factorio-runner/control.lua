@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 10
+local REVISION = 11
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -50,20 +50,24 @@ local function find_unit(id)
   if e and e.valid then s.entity_index[id]=e;return e end
   s.entity_index[id]=nil
 end
+-- Use only before any gameplay side effect. Unknown failures stay uncertain.
+local function require_before_action(ok,message)
+  if not ok then error({runner_rejection=true,code='precondition',outcome='not_started',message=message}) end
+end
 local function entity(a)
   local c=actor()
   if a.unit_number and not a.position then
     local found=find_unit(integer(a.unit_number,1,1000000000))
-    assert(found and found.valid and found.surface==c.surface and charted(found.position),'Entity unavailable or uncharted')
-    if a.name then assert(found.name==a.name,'Entity identity changed') end
+    require_before_action(found and found.valid and found.surface==c.surface and charted(found.position),'Entity unavailable or uncharted')
+    if a.name then require_before_action(found.name==a.name,'Entity identity changed') end
     return found
   end
   local p=pos(a.position)
-  assert(charted(p),'Unexplored position')
-  assert(type(a.name)=='string','Expected entity name is required')
+  require_before_action(charted(p),'Unexplored position')
+  require_before_action(type(a.name)=='string','Expected entity name is required')
   local e=c.surface.find_entity(a.name,p)
-  assert(e and e.valid, 'Entity missing or changed; observe again')
-  if a.unit_number then assert(e.unit_number==a.unit_number,'Entity identity changed') end
+  require_before_action(e and e.valid, 'Entity missing or changed; observe again')
+  if a.unit_number then require_before_action(e.unit_number==a.unit_number,'Entity identity changed') end
   if e.unit_number then local s=state();s.entity_index=s.entity_index or {};s.entity_index[e.unit_number]=e end
   return e
 end
@@ -160,7 +164,7 @@ local function module_owner(e)
   end
 end
 local function editable(e)
-  assert(not module_owner(e),'Registered module is protected. Expand alongside it; do not mutate its entities.')
+  require_before_action(not module_owner(e),'Registered module is protected. Expand alongside it; do not mutate its entities.')
 end
 local function busy()
   local j=state().job
@@ -219,13 +223,13 @@ local function update_hud(p)
     label.style.single_line=false
   end
   -- Style dimensions use logical pixels. Reserve space for padding and a scrollbar.
-  frame.style.padding=8 -- Apply to existing revision 9 frames too.
+  frame.style.padding=10
   local scale=p.display_scale
   local screen=p.display_resolution
   local pane=frame.runner_body
-  local width=math.min(630,math.max(160,math.floor(screen.width/scale*0.24)-44))
+  local width=math.min(819,math.max(208,math.floor(screen.width/scale*0.312)-57))
   pane.details.style.maximal_width=width
-  pane.style.maximal_width=width+18
+  pane.style.maximal_width=width+24
   pane.style.maximal_height=math.max(100,math.floor((screen.height-80)/scale)-128)
   local function message(value, fallback)
     if not value or value=='' then return fallback end
@@ -256,6 +260,23 @@ local function follow_player(p,force)
   p.set_controller{type=defines.controllers.cutscene,start_position=c.position,start_zoom=zoom,
     waypoints={{target=c,transition_time=1,time_to_wait=216000,zoom=zoom}}}
   s.followers[p.index]=c.unit_number;s.viewer_error=nil
+end
+-- Associate the AI character only for a real trigger craft. The viewer
+-- remains in the cutscene and never gains control of the character.
+local function trigger_viewer(c)
+  local s=state()
+  if s.craft_viewer or #game.connected_players~=1 or c.player or c.associated_player then return nil end
+  local p=game.connected_players[1]
+  if p and p.connected and p.force==c.force and not p.cheat_mode and not c.cheat_mode and
+     not s.viewer_disabled[p.index] and s.followers[p.index]==c.unit_number and
+     p.controller_type==defines.controllers.cutscene then return p end
+end
+local function release_craft_viewer(s)
+  local c=s.character
+  if c and c.valid and c.associated_player and c.associated_player.index==s.craft_viewer then
+    c.associated_player=nil
+  end
+  s.craft_viewer=nil
 end
 local function viewer_status()
   local s=state();local out={}
@@ -302,7 +323,9 @@ handlers.follow=function(a)
   s.viewer_disabled[p.index]=nil;follow_player(p,true);return viewer_status()
 end
 handlers.unfollow=function(a)
-  local p=viewer(a);local s=state();s.viewer_disabled[p.index]=true;s.followers[p.index]=nil
+  local p=viewer(a);local s=state()
+  if s.craft_viewer==p.index then release_craft_viewer(s) end
+  s.viewer_disabled[p.index]=true;s.followers[p.index]=nil
   if p.controller_type==defines.controllers.cutscene then p.exit_cutscene() end
   p.set_controller{type=defines.controllers.spectator};return viewer_status()
 end
@@ -341,7 +364,7 @@ end
 handlers.observe=function()
   local c=actor();local s=state()
   local tech=c.force.current_research
-  return {world_id=s.world_id,tick=game.tick,character={position=c.position,health=c.health,
+  return {world_id=s.world_id,tick=game.tick,trigger_craft_available=trigger_viewer(c)~=nil,shore_survey=true,character={position=c.position,health=c.health,
     unit_number=c.unit_number,inventory=inventory(c.get_main_inventory()),crafting_queue=c.crafting_queue},
     research=tech and tech.name or nil,research_progress=c.force.research_progress,
     job=s.job and {kind=s.job.kind,status=s.job.status,deadline=s.job.deadline,reason=s.job.reason} or nil,launch_count=#s.launches,modules=s.modules,
@@ -388,9 +411,9 @@ end
 handlers.inspect=function(a) return describe(entity(a)) end
 handlers.pickup=function(a)
   busy();local c=actor();local e=entity(a)
-  assert(e.type=='item-entity','Expected a ground item')
-  assert(distance(c.position,e.position)<=c.item_pickup_distance,'Ground item out of pickup reach; walk closer')
-  local st=e.stack;assert(st.valid_for_read,'Ground item no longer exists')
+  require_before_action(e.type=='item-entity','Expected a ground item')
+  require_before_action(distance(c.position,e.position)<=c.item_pickup_distance,'Ground item out of pickup reach; walk closer')
+  local st=e.stack;require_before_action(st.valid_for_read,'Ground item no longer exists')
   local item=st.name;local count=st.count
   local moved=c.insert(st)
   if moved==count then e.destroy() elseif moved>0 then st.count=count-moved end
@@ -451,7 +474,7 @@ handlers.job=function() local j=state().job;if not j then return {status='idle'}
 handlers.cancel=function() if state().job and state().job.status=='running' then finish('cancelled','requested') end;return handlers.job() end
 handlers.walk=function(a)
   local c=actor(); local target=pos(a.position)
-  assert(distance(c.position,target)<=128,'Walk in segments of at most 128 tiles')
+  require_before_action(distance(c.position,target)<=128,'Walk in segments of at most 128 tiles')
   local j=newjob('walk',integer(a.max_ticks or 3600,60,7200))
   j.target=target;j.last_position=c.position;j.last_progress=game.tick
   j.path_id=c.surface.request_path{bounding_box=c.prototype.collision_box,
@@ -495,22 +518,22 @@ handlers.approach=function(a)
   end
   table.sort(candidates,function(x,y) return distance(c.position,x)<distance(c.position,y) end)
   local attempt=integer(a.attempt or 0,0,15)
-  assert(candidates[attempt+1],'No free approach candidate; inspect obstacles')
+  require_before_action(candidates[attempt+1],'No free approach candidate; inspect obstacles')
   local j=handlers.walk{position=candidates[attempt+1],max_ticks=a.max_ticks}
   j.approach_entity=e
   return {kind=j.kind,status=j.status,deadline=j.deadline,target=j.target,interaction_target=reference(e)}
 end
 handlers.mine=function(a)
   local c=actor();local e=entity(a);reachable(e);editable(e)
-  assert(e.type=='resource' or e.type=='tree' or e.type=='simple-entity' or state().owned[e.unit_number],
+  require_before_action(e.type=='resource' or e.type=='tree' or e.type=='simple-entity' or state().owned[e.unit_number],
     'Can only mine natural resources or unregistered entities built by this runner')
-  assert(e.minable,'Entity is not mineable')
+  require_before_action(e.minable,'Entity is not mineable')
   local target_count=nil
   if a.item or a.count then
-    assert(type(a.item)=='string' and a.count,'Provide both item and count for bounded inventory mining')
+    require_before_action(type(a.item)=='string' and a.count,'Provide both item and count for bounded inventory mining')
     local products=e.prototype.mineable_properties.products or {};local found=false
     for _,product in pairs(products) do if product.name==a.item and (not product.type or product.type=='item') then found=true end end
-    assert(found,'Requested item is not a mining product of this entity')
+    require_before_action(found,'Requested item is not a mining product of this entity')
     target_count=c.get_item_count{name=a.item,quality='normal'}+integer(a.count,1,500)
   end
   local j=newjob('mine',integer(a.ticks or 120,1,1800))
@@ -521,36 +544,59 @@ handlers.mine=function(a)
 end
 handlers.craft=function(a)
   local c=actor();local r=c.force.recipes[a.recipe]
-  assert(r and r.enabled,'Recipe unavailable')
-  local n=c.begin_crafting{recipe=a.recipe,count=integer(a.count or 1,1,1000)}
-  assert(n>0,'Crafting could not start; inspect inventory/recipe')
+  require_before_action(r and r.enabled,'Recipe unavailable')
+  local spec={recipe=a.recipe,count=integer(a.count or 1,1,1000)}
+  local s=state()
+  if a.trigger_technology then
+    local t=c.force.technologies[a.trigger_technology]
+    local tr=t and t.prototype.research_trigger
+    local item=tr and tr.item
+    if type(item)=='table' then item=item.name end
+    local product=r.products[1]
+    require_before_action(t and t.enabled and not t.researched and tr and tr.type=='craft-item'
+      and (tr.count or 1)==1 and spec.count==1 and #r.products==1 and product.type=='item'
+      and product.name==item and product.amount==1 and (product.probability or 1)==1
+      and (product.independent_probability or 1)==1,'Trigger or recipe changed')
+    for _,prereq in pairs(t.prerequisites) do require_before_action(prereq.researched,'Prerequisite missing') end
+    local p=trigger_viewer(c)
+    require_before_action(p and (not c.crafting_queue or #c.crafting_queue==0)
+      and c.get_craftable_count(a.recipe)>=1,'Need one active follower, idle AI and craftable ingredients')
+    c.associated_player=p
+    s.craft_viewer=p.index
+  end
+  local ok,n=pcall(c.begin_crafting,spec)
+  if not ok or n==0 then
+    if a.trigger_technology then release_craft_viewer(s) end
+    if not ok then error(n) end
+    require_before_action(false,'Crafting could not start; inspect inventory/recipe')
+  end
   return {queued=n,requested=a.count or 1,partial=n<(a.count or 1),tick=game.tick}
 end
 local function build_spec(a)
   local c=actor();local p=pos(a.position)
-  assert(charted(p),'Cannot build in unexplored terrain')
-  assert(distance(c.position,p)<=c.build_distance,'Build is out of reach')
+  require_before_action(charted(p),'Cannot build in unexplored terrain')
+  require_before_action(distance(c.position,p)<=c.build_distance,'Build is out of reach')
   local item=prototypes.item[a.item]
-  assert(item and item.place_result,'Item must place an entity')
+  require_before_action(item and item.place_result,'Item must place an entity')
   -- Match Factorio's placement grid before reach/protection checks and report it.
   local direction=integer(a.direction or 0,0,15)
-  assert(direction%4==0,'Use cardinal directions: north=0, east=4, south=8, west=12')
+  require_before_action(direction%4==0,'Use cardinal directions: north=0, east=4, south=8, west=12')
   local w=item.place_result.tile_width;local h=item.place_result.tile_height
   if direction==4 or direction==12 then w,h=h,w end
   if w and h then
     p.x=w%2==0 and math.floor(p.x+0.5) or math.floor(p.x)+0.5
     p.y=h%2==0 and math.floor(p.y+0.5) or math.floor(p.y)+0.5
-    assert(distance(c.position,p)<=c.build_distance,'Snapped build is out of reach')
+    require_before_action(distance(c.position,p)<=c.build_distance,'Snapped build is out of reach')
   end
   local spec={name=item.place_result.name,position=p,direction=direction,force=c.force.name}
   if a.belt_to_ground_type then
-    assert(a.belt_to_ground_type=='input' or a.belt_to_ground_type=='output','Invalid underground belt endpoint')
+    require_before_action(a.belt_to_ground_type=='input' or a.belt_to_ground_type=='output','Invalid underground belt endpoint')
     spec.type=a.belt_to_ground_type
   end
   for _,m in pairs(state().modules) do
     local b=m.bounds;local box=item.place_result.collision_box
     local reach=math.max(math.abs(box.left_top.x),math.abs(box.left_top.y),math.abs(box.right_bottom.x),math.abs(box.right_bottom.y))
-    assert(p.x+reach<b[1] or p.x-reach>b[3] or p.y+reach<b[2] or p.y-reach>b[4], 'Protected module footprint')
+    require_before_action(p.x+reach<b[1] or p.x-reach>b[3] or p.y+reach<b[2] or p.y-reach>b[4], 'Protected module footprint')
   end
   return spec
 end
@@ -558,7 +604,47 @@ handlers.placement=function(a)
   local spec=build_spec(a)
   return {can_place=actor().surface.can_place_entity(spec),spec=spec,tick=game.tick}
 end
+-- Survey only. The normal build path still enforces character reach.
+local function survey_shore(c)
+  local sites,seen={},{}
+  local function consider(p)
+    local key=p.x..','..p.y
+    if seen[key] or not charted(p) then return end
+    seen[key]=true
+    if c.surface.get_tile(p).collides_with('water_tile') then return end
+    for _,m in pairs(state().modules) do
+      local b=m.bounds
+      if p.x>=b[1]-2 and p.x<=b[3]+2 and p.y>=b[2]-2 and p.y<=b[4]+2 then return end
+    end
+    for _,d in ipairs({0,4,8,12}) do
+      if c.surface.can_place_entity{name='offshore-pump',position=p,direction=d,force=c.force} then
+        local stand=c.surface.find_non_colliding_position('character',p,3,0.5)
+        if stand and charted(stand) then
+          sites[#sites+1]={position=p,direction=d,stand=stand}
+          return
+        end
+      end
+    end
+  end
+  for _,center in ipairs({c.position,c.force.get_spawn_position(c.surface)}) do
+    local tiles=c.surface.find_tiles_filtered{collision_mask='water_tile',position=center,radius=64}
+    for _,tile in ipairs(tiles) do
+      local p=tile.position
+      if charted(p) then
+        for _,offset in ipairs({{0,-1},{1,0},{0,1},{-1,0}}) do
+          consider{x=p.x+0.5+offset[1],y=p.y+0.5+offset[2]}
+          if #sites>=8 then return {tick=game.tick,sites=sites} end
+        end
+      end
+    end
+  end
+  return {tick=game.tick,sites=sites}
+end
 handlers.build_sites=function(a)
+  if a.survey then
+    assert(a.item=='offshore-pump','Shore survey supports offshore pumps only')
+    return survey_shore(actor())
+  end
   local c=actor();local center=pos(a.center or c.position)
   local radius=integer(a.radius or 4,1,8);local found={};local seen={}
   for x=math.floor(center.x-radius),math.floor(center.x+radius) do
@@ -638,9 +724,9 @@ handlers.spatial=function(a)
 end
 handlers.build=function(a)
   busy();local c=actor();local spec=build_spec(a)
-  assert(c.surface.can_place_entity(spec),'Placement blocked')
+  require_before_action(c.surface.can_place_entity(spec),'Placement blocked')
   local stack={name=a.item,count=1,quality='normal'}
-  assert(c.get_item_count(stack)>=1,'Required item missing from character inventory')
+  require_before_action(c.get_item_count(stack)>=1,'Required item missing from character inventory')
   assert(c.remove_item(stack)==1,'Could not consume build item')
   local success,e=pcall(c.surface.create_entity,spec)
   if not success or not e then c.insert(stack);error('Placement failed; item refunded') end
@@ -649,21 +735,21 @@ handlers.build=function(a)
 end
 handlers.transfer=function(a)
   busy();local c=actor();local e=entity(a);reachable(e)
-  assert(a.direction=='insert' or a.direction=='extract','Transfer direction must be insert/extract')
+  require_before_action(a.direction=='insert' or a.direction=='extract','Transfer direction must be insert/extract')
   local index=a.inventory
   if type(index)=='string' then
     local found=nil
     for i=1,e.get_max_inventory_index() do if e.get_inventory_name(i)==index then found=i;break end end
-    assert(found,'Unknown inventory name; inspect entity first');index=found
+    require_before_action(found,'Unknown inventory name; inspect entity first');index=found
   end
   local inv=e.get_inventory(integer(index,1,e.get_max_inventory_index()))
-  assert(inv,'Inventory does not exist; inspect entity first')
+  require_before_action(inv,'Inventory does not exist; inspect entity first')
   local main=c.get_main_inventory();local source,dest=main,inv
   if a.direction=='extract' then source,dest=inv,main end
   local stack={name=a.item,count=integer(a.count,1,10000),quality='normal'}
   local available=source.get_item_count(stack)
   stack.count=math.min(stack.count,available)
-  assert(stack.count>0,'Source inventory is empty')
+  require_before_action(stack.count>0,'Source inventory is empty')
   local taken=source.remove(stack);stack.count=taken
   local inserted=dest.insert(stack)
   if inserted<taken then stack.count=taken-inserted;assert(source.insert(stack)==stack.count,'Refund failed') end
@@ -671,31 +757,31 @@ handlers.transfer=function(a)
 end
 handlers.set_recipe=function(a)
   local c=actor();local e=entity(a);reachable(e);editable(e)
-  assert(e.type=='assembling-machine','Only assembling machines accept recipes here')
-  local r=c.force.recipes[a.recipe];assert(r and r.enabled,'Recipe not unlocked')
-  assert(not e.get_recipe(),'Recipe already set: use a new unregistered machine for changes')
+  require_before_action(e.type=='assembling-machine','Only assembling machines accept recipes here')
+  local r=c.force.recipes[a.recipe];require_before_action(r and r.enabled,'Recipe not unlocked')
+  require_before_action(not e.get_recipe(),'Recipe already set: use a new unregistered machine for changes')
   e.set_recipe(a.recipe)
   local actual=e.get_recipe();assert(actual and actual.name==a.recipe,'Machine rejected recipe')
   return committed(e)
 end
 handlers.research=function(a)
   local f=actor().force;local t=f.technologies[a.technology]
-  assert(t and t.enabled and not t.researched,'Technology unavailable or already researched')
+  require_before_action(t and t.enabled and not t.researched,'Technology unavailable or already researched')
   local trigger=t.prototype.research_trigger
-  assert(not trigger,'Trigger technology cannot be queued. Read technology.trigger and perform its required action; do not retry research. Trigger: '..helpers.table_to_json(trigger or {}))
-  for _,p in pairs(t.prerequisites) do assert(p.researched,'Prerequisite missing: '..p.name) end
+  require_before_action(not trigger,'Trigger technology cannot be queued. Read technology.trigger and perform its required action; do not retry research. Trigger: '..helpers.table_to_json(trigger or {}))
+  for _,p in pairs(t.prerequisites) do require_before_action(p.researched,'Prerequisite missing: '..p.name) end
   assert(f.add_research(a.technology),'Research queue rejected technology')
   return {technology=a.technology,tick=game.tick}
 end
 handlers.rotate=function(a)
   local e=entity(a);reachable(e);editable(e)
-  assert(state().owned[e.unit_number],'Only rotate runner-built entities')
+  require_before_action(state().owned[e.unit_number],'Only rotate runner-built entities')
   assert(e.rotate{reverse=a.reverse or false},'Entity cannot rotate')
   return committed(e)
 end
 handlers.launch=function(a)
   local e=entity(a);reachable(e)
-  assert(e.type=='rocket-silo' and state().owned[e.unit_number],'Expected runner-built rocket silo')
+  require_before_action(e.type=='rocket-silo' and state().owned[e.unit_number],'Expected runner-built rocket silo')
   assert(e.launch_rocket(),'Silo not ready to launch')
   return {ordered=true,tick=game.tick,note='An order is not completion; inspect evidence for finished launch.'}
 end
@@ -756,8 +842,8 @@ local argument_names={
  entity='name position unit_number',resources='center radius name',recipes='name query product enabled_only',
  technology='name',job='',modules='',evidence='',viewers='',action_status='id',
  walk='position max_ticks',approach='name position unit_number attempt max_ticks',mine='name position unit_number ticks item count',
- craft='recipe count',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
- build_sites='item center radius direction',spatial='entities',layout='entities',
+ craft='recipe count trigger_technology',placement='item position direction belt_to_ground_type',build='item position direction belt_to_ground_type',
+ build_sites='item center radius direction survey',spatial='entities',layout='entities',
  transfer='name position unit_number inventory direction item count',set_recipe='name position unit_number recipe',
  research='technology',rotate='name position unit_number reverse',launch='name position unit_number',cancel='',
  register_module='id purpose bounds entities depends_on ports',checkpoint='',follow='player zoom',unfollow='player',
@@ -812,9 +898,17 @@ script.on_event(defines.events.on_script_path_request_finished,function(event)
   if not event.path then finish('blocked',event.try_again_later and 'pathfinder_busy' or 'no_path');return end
   j.path=event.path;j.waypoint=1
 end)
+-- A disconnected player's associated characters would otherwise log off.
+script.on_event(defines.events.on_pre_player_left_game,function(event)
+  local s=storage.runner
+  if s and s.craft_viewer==event.player_index then release_craft_viewer(s) end
+end)
 script.on_event(defines.events.on_tick,function()
   if not storage.runner then return end
   local s=state();local c=s.character
+  if s.craft_viewer and (not c or not c.valid or c.health<=0 or not c.crafting_queue or #c.crafting_queue==0) then
+    release_craft_viewer(s)
+  end
   if not c or not c.valid or c.health<=0 then
     if s.job and s.job.status=='running' then finish('failed','character_dead') end
     return

@@ -1,3 +1,23 @@
+# Revision 11 follower and recovery checks
+
+Run `python -m unittest discover -s tests -v` with the test extras installed.
+Mocked Lua coverage includes the larger HUD, same-force follower eligibility,
+disconnect cleanup, duplicate receipts, pre-action guards and charted pump sites.
+Controller tests cover schema errors, repeated reads, real receipt checks against
+a simulated bridge, inherited uncredited attempts and one survey across restarts.
+
+An offline replay of a copied controller snapshot with 217 captured recipes and
+196 technologies completed 16 simulated skills. It used representative inventory,
+a simulated shore and an inspection-only planner. With credit deliberately withheld,
+it attempted one associated lab craft, reported the lock and navigated to the survey
+point. No private logs or save data are needed by the regression suite.
+
+For live verification, stop the player, close the viewer, pull main, run
+`python runner.py restart` and check for bridge revision 11. Start `play.cmd`.
+Check the windowed muted camera, readable panel, live character movement and
+the trigger outcome. Only `TRIGGER VERIFIED` confirms the research. Steam,
+live Qwen, native trigger credit, a real power plant and a rocket still need a live run.
+
 # Rocket prerequisite execution
 
 206 tests passed. Python compilation and the standalone CLI help also passed.
@@ -14,8 +34,7 @@ reported the missing unlock. The original log showed a successful five-plate
 extraction followed by 20 inspection decisions without another skill.
 
 Factorio, the Windows viewer, the local Qwen endpoint, actual craft credit and
-rocket completion were not exercised here. The bridge remains revision 8.
-Restart just the standalone player after pulling.
+rocket completion were not exercised here. Those results predate revision 11.
 
 # Completed output and planning recovery
 

@@ -130,3 +130,20 @@ class RetryTests(unittest.TestCase):
                 loop(c,None,'Play',DEFAULTS,root,max_cycles=40)
             attempts=[e['attempt'] for e in events if e['event']=='model_error']
             self.assertEqual(attempts[:4],[1,2,3,1])
+
+
+class DecisionRecoveryTests(unittest.TestCase):
+    def test_double_encoded_args_drop_only_scalar_metadata(self):
+        args={'position':{'x':1,'y':2}}
+        result,changes=validate_decision(response({'kind':'skill','name':'navigate','arguments':json.dumps(json.dumps(args)),
+                                                   'reasoning_content':'private','confidence':0.9}))
+        self.assertEqual(result,{'kind':'skill','name':'navigate','arguments':args,'public_status':''})
+        self.assertNotIn('private',str(changes))
+        for extra in ({'basis':{'action':'craft'}},{'second_action':'mine'}):
+            with self.assertRaises(DecisionError):
+                validate_decision(response({'kind':'skill','name':'navigate','arguments':args,**extra}))
+
+    def test_ambiguous_nested_json_rejected(self):
+        for bad in ('{"count":1,"count":20}','[]','null','just text'):
+            with self.assertRaises(DecisionError):
+                validate_decision(response({'kind':'skill','name':'craft','arguments':bad}))
