@@ -85,10 +85,29 @@ class LifecycleTests(unittest.TestCase):
             life.readiness(self.client)
 
     def test_watch_reuses_connected_follower_without_launch(self):
-        self.client.request.side_effect=[{}, {'viewers':[{'following':True}]}, {'viewers':[{'following':True}]}]
+        self.client.request.side_effect=[{}, {'viewers':[{'following':True}]}, {'viewers':[{'following':True}]}, {'tick':100}]
         with patch.object(life,'Client',return_value=self.client),patch.object(life,'launch_viewer') as launch:
             self.assertTrue(life.watch_world(self.root,timeout=0)['viewer_connected'])
             launch.assert_not_called()
+
+            self.client.request.assert_called_with('observe')
+
+    def test_failed_post_join_read_is_not_ready(self):
+        from factorio_runner.rcon import BridgeRejected
+        self.client.request.side_effect=[{}, {'viewers':[]}, {'viewers':[{'following':True}]}, BridgeRejected('Not a player.')]
+        with patch.object(life,'Client',return_value=self.client),patch.object(life,'launch_viewer') as launch:
+            with self.assertRaisesRegex(RuntimeError,'observation failed after spectator join'):
+                life.watch_world(self.root,timeout=0)
+            launch.assert_called_once()
+
+    def test_running_old_bridge_gives_restart_guidance_only_for_observe(self):
+        from factorio_runner.rcon import BridgeRejected
+        client=life.Client(self.root,controller=True)
+        with patch.object(client.rcon,'call',side_effect=BridgeRejected('Not a player.')):
+            with self.assertRaisesRegex(BridgeRejected,'python runner.py restart'):
+                client.request('observe')
+            with self.assertRaisesRegex(BridgeRejected,'^Not a player[.]$'):
+                client.request('craft',{'recipe':'lab'},'craft-id')
 
     def test_watch_requires_join_confirmation(self):
         self.client.request.side_effect=[{}, {'viewers':[]}, {'viewers':[]}]

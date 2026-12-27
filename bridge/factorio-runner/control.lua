@@ -1,7 +1,7 @@
 -- The bridge owns observations, inventory accounting, jobs and launch evidence.
 -- All mutations are bounded and have world-scoped deduplication receipts.
 local PROTOCOL = 1
-local REVISION = 11
+local REVISION = 12
 local reads = {hello=true, observe=true, scan=true, inspect=true, recipes=true,
   technology=true, job=true, modules=true, evidence=true, action_status=true, placement=true, resources=true, viewers=true, entity=true, build_sites=true, spatial=true,layout=true}
 local function state()
@@ -263,13 +263,22 @@ local function follow_player(p,force)
 end
 -- Associate the AI character only for a real trigger craft. The viewer
 -- remains in the cutscene and never gains control of the character.
-local function trigger_viewer(c)
+local function eligible_follower(c)
   local s=state()
   if s.craft_viewer or #game.connected_players~=1 or c.player or c.associated_player then return nil end
   local p=game.connected_players[1]
-  if p and p.connected and p.force==c.force and not p.cheat_mode and not c.cheat_mode and
+  -- Only the connected LuaPlayer supports this setting. Reading it from
+  -- the independent character throws "Not a player." after a viewer joins.
+  if p and p.connected and p.force==c.force and p.cheat_mode==false and
      not s.viewer_disabled[p.index] and s.followers[p.index]==c.unit_number and
      p.controller_type==defines.controllers.cutscene then return p end
+end
+local function trigger_viewer(c)
+  -- Optional research support cannot prevent an authoritative world read.
+  -- Fail closed on a capability error and recheck before the actual craft.
+  local ok,p=pcall(eligible_follower,c)
+  if not ok then return nil,string.sub(tostring(p),1,200) end
+  return p
 end
 local function release_craft_viewer(s)
   local c=s.character
@@ -364,7 +373,9 @@ end
 handlers.observe=function()
   local c=actor();local s=state()
   local tech=c.force.current_research
-  return {world_id=s.world_id,tick=game.tick,trigger_craft_available=trigger_viewer(c)~=nil,shore_survey=true,character={position=c.position,health=c.health,
+  local follower,warning=trigger_viewer(c)
+  return {world_id=s.world_id,tick=game.tick,trigger_craft_available=follower~=nil,
+    trigger_craft_warning=warning,shore_survey=true,character={position=c.position,health=c.health,
     unit_number=c.unit_number,inventory=inventory(c.get_main_inventory()),crafting_queue=c.crafting_queue},
     research=tech and tech.name or nil,research_progress=c.force.research_progress,
     job=s.job and {kind=s.job.kind,status=s.job.status,deadline=s.job.deadline,reason=s.job.reason} or nil,launch_count=#s.launches,modules=s.modules,
@@ -558,9 +569,19 @@ handlers.craft=function(a)
       and product.name==item and product.amount==1 and (product.probability or 1)==1
       and (product.independent_probability or 1)==1,'Trigger or recipe changed')
     for _,prereq in pairs(t.prerequisites) do require_before_action(prereq.researched,'Prerequisite missing') end
-    local p=trigger_viewer(c)
-    require_before_action(p and (not c.crafting_queue or #c.crafting_queue==0)
-      and c.get_craftable_count(a.recipe)>=1,'Need one active follower, idle AI and craftable ingredients')
+    local p,warning=trigger_viewer(c)
+    require_before_action(p and (not c.crafting_queue or #c.crafting_queue==0),
+      warning or 'Need one eligible follower and an idle AI')
+    -- The controller prepares direct ingredients first. Check those items on
+    -- the AI itself, without asking a spectator for a craftable recipe count.
+    local required={}
+    for _,input in pairs(r.ingredients) do
+      require_before_action(input.type=='item','Trigger requires non-item ingredients')
+      required[input.name]=(required[input.name] or 0)+input.amount
+    end
+    for name,count in pairs(required) do
+      require_before_action(c.get_item_count{name=name,quality='normal'}>=count,'Missing trigger ingredient: '..name)
+    end
     c.associated_player=p
     s.craft_viewer=p.index
   end

@@ -168,6 +168,12 @@ def watch_world(root=ROOT, cfg=None, timeout=60):
         status=client.request('viewers')
         viewers=status['viewers']
         if viewers and all(v['following'] for v in viewers):
+            # Initial readiness may have run with no viewer. Joining changes
+            # which Lua properties the observation serializer can access.
+            try:
+                client.request('observe')
+            except RconError as exc:
+                raise RuntimeError(f'Bridge observation failed after spectator join. {exc}') from exc
             return {'viewer_connected':True,'mode':'spectator-follow','viewers':viewers}
         if viewers:
             for v in viewers:

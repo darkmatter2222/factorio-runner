@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import uuid
 from .config import ROOT, load
-from .rcon import Rcon
+from .rcon import Rcon, BridgeRejected
 from .locking import file_lock
 
 READS = {'hello', 'observe', 'scan', 'inspect', 'recipes', 'technology', 'job', 'modules', 'evidence', 'action_status', 'placement','resources','viewers','entity','build_sites','spatial','layout'}
@@ -30,12 +30,17 @@ class Client:
             if not action_id:
                 raise ValueError('Mutations require a stable action_id; reuse it after a timeout')
             request['id'] = action_id
-        result = self.rcon.call(request)
+        try:
+            result = self.rcon.call(request)
+        except BridgeRejected as exc:
+            if operation == 'observe' and str(exc).strip() == 'Not a player.':
+                raise BridgeRejected('Follower observation failed (Not a player.). Close the Factorio viewer, run python runner.py restart to load bridge 12, then play.cmd. Keep the existing save.') from exc
+            raise
         if operation == 'hello':
             if result['protocol'] != 1 or result['world_id'] != self.cfg['world_id']:
                 raise RuntimeError('Wrong world or bridge protocol')
-            if result.get('bridge_revision') not in (8, 9, 10, 11):
-                raise RuntimeError('Running bridge is outdated. Close the old Factorio viewer, run python runner.py restart, then play.cmd to load revision 11. Restart verifies ownership and checkpoints first; do not reset the world.')
+            if result.get('bridge_revision') not in (8, 9, 10, 11, 12):
+                raise RuntimeError('Running bridge is outdated. Close the old Factorio viewer, run python runner.py restart, then play.cmd to load revision 12. Restart verifies ownership and checkpoints first; do not reset the world.')
             if result['game_version'] != self.cfg['game_version']:
                 raise RuntimeError('Game version differs from pinned configuration')
         if operation == 'observe' and not self.controller:

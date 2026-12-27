@@ -8,16 +8,24 @@ Steam follower viewer. The game runs at normal speed; the AI visibly walks.
 ## Start
 
 Stop the old `/goal` loop before switching controllers. Keep your existing world,
-runner.local.json and runtime directory. Bridge 11 raises the title from 27 to 35,
+runner.local.json and runtime directory. Bridge 12 retains the larger HUD. The title increased from 27 to 35,
 details from 21 to 27 and maximum text width from 630 to 819 logical pixels. New viewer launches use `--fullscreen=false`
 and `--disable-audio` with the isolated viewer configuration. Drag the Factorio AI title to reposition it.
 Long messages wrap, and the panel scrolls when its contents exceed the available height.
 Camera zoom is independent of this change.
 
-Bridges 8 through 10 can still run the player with their old panels. To load the resized panel,
+For the revision 11 `Not a player.` error after the Steam viewer joins,
 stop the player with Ctrl+C and close the Factorio viewer. After pulling main,
 run `python runner.py restart` once before running `play.cmd`. This checkpoints
 the repo server and loads the new mod files for both the server and viewer.
+Confirm `RESTART READY` shows `bridge_revision=12`. Keep the existing world.
+
+The bridge now checks the player setting on the follower only. Startup reads the
+world again after the follower joins, before announcing `GAME READY`. If an optional
+research eligibility check throws, `TRIGGER CRAFT WARNING` reports the failure once.
+The controller keeps observing and can perform other work. The associated craft stays
+disabled until the check succeeds. Core world, character and inventory errors still
+stop startup.
 
 ```cmd
 git pull --ff-only origin main
@@ -114,7 +122,7 @@ changes. `PREREQUISITE STARTED` identifies a controller fallback after idle deci
 The next live technology read reports `TRIGGER VERIFIED` or `TRIGGER UNCREDITED`.
 A successful item craft alone does not establish research. When credit is missing,
 the controller remembers the method across restarts. With one following viewer on
-the same force, bridge 11 can temporarily associate the AI character with that viewer
+the same force, bridge 12 can temporarily associate the AI character with that viewer
 for one real single-item trigger craft. This preserves the cutscene and uses the AI's
 ingredients. An earlier unassociated attempt is eligible for this distinct method once.
 The bridge clears its association on queue completion, failed start, unfollow or
@@ -365,4 +373,4 @@ continuing stall visible. Uncertain mutation outcomes, health and ownership chec
 still stop execution for reconciliation.
 
 For this Python-only completion fix, stop the player with Ctrl+C, pull main and run
-`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 11 restart above.
+`play.cmd` again. That fix alone works on revision 8. The resized HUD requires the bridge 12 restart above.

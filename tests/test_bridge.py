@@ -440,13 +440,19 @@ class BridgeTests(unittest.TestCase):
     def trigger_fixture(self):
         self.lua.execute("""
         defines.controllers={cutscene=3}
-        viewer={index=7,connected=true,force=force,controller_type=3}
+        viewer={index=7,connected=true,force=force,controller_type=3,cheat_mode=false}
         game.connected_players={viewer}
         storage.runner.followers={[7]=1}
         force.technologies={red={enabled=true,researched=false,prerequisites={},
             prototype={research_trigger={type='craft-item',item={name='lab'},count=1}}}}
-        force.recipes.lab={enabled=true,products={{type='item',name='lab',amount=1}}}
-        char.get_craftable_count=function() return 1 end
+        force.recipes.lab={enabled=true,products={{type='item',name='lab',amount=1}},
+            ingredients={{type='item',name='iron-plate',amount=1}}}
+        -- Missing fields on ordinary Lua tables silently return nil. Factorio
+        -- throws for player-only access, so model that boundary explicitly.
+        setmetatable(char,{__index=function(_,key)
+            if key=='cheat_mode' then error('Not a player.') end
+        end})
+        char.get_craftable_count=function() error('Player-only craft probe') end
         char.begin_crafting=function(spec)
             assert(char.associated_player==viewer and char.player==nil)
             crafted=crafted+spec.count
@@ -455,6 +461,97 @@ class BridgeTests(unittest.TestCase):
         end
         """)
         return {'recipe':'lab','count':1,'trigger_technology':'red'}
+
+    def test_observation_survives_follower_join_and_reconnect(self):
+        self.trigger_fixture()
+        self.lua.execute('game.connected_players={}')
+        self.assertFalse(self.call('observe')['result']['trigger_craft_available'])
+        for _ in range(2):
+            self.lua.execute('game.connected_players={viewer}')
+            self.assertTrue(self.call('viewers')['result']['viewers'][0]['following'])
+            reply=self.call('observe')
+            self.assertTrue(reply['ok'],reply)
+            self.assertTrue(reply['result']['trigger_craft_available'])
+            self.assertEqual(reply['result']['character']['unit_number'],1)
+            self.lua.execute('events[5]({player_index=7});game.connected_players={}')
+            self.assertFalse(self.call('observe')['result']['trigger_craft_available'])
+
+    def test_failed_optional_viewer_read_disables_only_trigger_crafting(self):
+        args=self.trigger_fixture()
+        self.lua.execute("""
+        viewer.cheat_mode=nil
+        setmetatable(viewer,{__index=function(_,key)
+            if key=='cheat_mode' then error('Not a player.') end
+        end})
+        """)
+        reply=self.call('observe')
+        self.assertTrue(reply['ok'],reply)
+        self.assertFalse(reply['result']['trigger_craft_available'])
+        self.assertIn('Not a player.',reply['result']['trigger_craft_warning'])
+        self.assertEqual(reply['result']['character']['inventory'][0]['count'],8)
+        blocked=self.call('craft',args,'blocked')
+        self.assertEqual(blocked['outcome'],'not_started')
+        self.assertEqual(self.g.crafted,0)
+        self.assertIsNone(self.g.char.associated_player)
+        self.assertTrue(self.call('walk',{'position':{'x':1,'y':0}},'walk')['ok'])
+        self.lua.execute('viewer.cheat_mode=false')
+        recovered=self.call('observe')['result']
+        self.assertTrue(recovered['trigger_craft_available'])
+        self.assertNotIn('trigger_craft_warning',recovered)
+
+    def test_standalone_controller_binds_with_failed_optional_player_property(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from factorio_runner.autonomy import runtime
+        from factorio_runner.rcon import BridgeRejected
+        self.trigger_fixture()
+        self.lua.execute("""
+        viewer.cheat_mode=nil
+        setmetatable(viewer,{__index=function(_,key)
+            if key=='cheat_mode' then error('Not a player.') end
+        end})
+        """)
+        calls=[]
+        def request(op,args=None,identity=None):
+            reply=self.call(op,args,identity or 'read')
+            calls.append(op)
+            if not reply['ok']:raise BridgeRejected(reply['error'])
+            return reply['result']
+        events=[]
+        def emit(event):
+            events.append(event['event'])
+            if event['event']=='game_ready':self.assertIn('observe',calls)
+        class Worker:
+            def __init__(self,model):self.busy=False
+            def poll(self):return None
+            def request(self,*args):pass
+        args=SimpleNamespace(goal='goal.md',check=False,attach=False,no_watch=False)
+        real_loop=runtime.loop
+        def limited(*args,**kwargs):
+            args[3]['tick_seconds']=0
+            return real_loop(*args,max_cycles=3,**kwargs)
+        client=SimpleNamespace(request=request)
+        with TemporaryDirectory() as root, patch.object(runtime,'Model') as model, \
+                patch.object(runtime,'Client',return_value=client), patch.object(runtime,'PlannerWorker',Worker), \
+                patch.object(runtime,'start',return_value={'state':'attached','hello':request('hello')}), \
+                patch.object(runtime,'loop',limited):
+            Path(root,'goal.md').write_text('Observe')
+            model.return_value.probe.return_value={}
+            runtime._run(args,root,SimpleNamespace(emit=emit))
+        self.assertIn('world_bound',events)
+        self.assertIn('resumed',events)
+        self.assertEqual(events.count('trigger_craft_warning'),1)
+        self.assertGreaterEqual(calls.count('observe'),4)
+        self.assertIn('checkpoint',calls)
+
+    def test_trigger_missing_ingredient_cannot_start_or_attach(self):
+        args=self.trigger_fixture()
+        self.lua.execute('char.get_item_count=function() return 0 end')
+        reply=self.call('craft',args)
+        self.assertEqual(reply.get('outcome'),'not_started',reply)
+        self.assertEqual(self.g.crafted,0)
+        self.assertIsNone(self.g.char.associated_player)
 
     def test_associated_craft_keeps_camera_and_releases_without_unlocking_research(self):
         args=self.trigger_fixture()

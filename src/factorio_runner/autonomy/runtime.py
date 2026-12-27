@@ -89,6 +89,7 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
     task=None
     idle_decisions=0
     refresh_at=0;execution_only=False;overdue=False;reported_blocker=None
+    last_trigger_warning=None
     while not (stop_event and stop_event.is_set()):
         began=time.monotonic()
         if apply_control(controller,root):break
@@ -97,6 +98,10 @@ def loop(controller,model,goal,settings,root=ROOT,stop_event=None,max_cycles=Non
             execution_only=False;planning_stalls=0
         was_paused=controller.state['paused']
         controller.tick();controller.state['heartbeat']=time.time();controller.save();cycles+=1
+        warning=controller.observation.get('trigger_craft_warning')
+        if warning!=last_trigger_warning:
+            controller.event('trigger_craft_warning' if warning else 'trigger_probe_recovered',error=warning)
+            last_trigger_warning=warning
         active=controller.state['active']
         if controller.state['paused']:
             proposal=None;task=None;idle_decisions=0
@@ -293,11 +298,15 @@ def _run(args,root,log):
         if not args.attach:
             log.emit({'event':'game_starting','watch':not args.no_watch})
             started=start(root,watch=not args.no_watch,controller=True)
-            log.emit({'event':'game_ready','state':started['state']})
-        else:log.emit({'event':'game_attaching'})
+        else:
+            started={'state':'attached'}
+            log.emit({'event':'game_attaching'})
         client=Client(root,controller=True)
         run_id=uuid.uuid4().hex
         controller=Controller(client,root,log.emit,run_id=run_id)
+        log.emit({'event':'game_ready','state':started['state'],'tick':controller.observation['tick'],
+                  'bridge_revision':started.get('hello',{}).get('bridge_revision'),
+                  'trigger_craft_available':controller.observation.get('trigger_craft_available')})
         log.emit({'event':'world_bound','world_id':controller.state['world_id'],'tick':controller.observation['tick'],
                   'recovered_skill':(controller.state.get('active') or {}).get('name')})
         controller.resume()
